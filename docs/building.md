@@ -77,4 +77,5 @@ To build with a clang binary or bin directory elsewhere:
 out-of-tree-modules.yml, kernel-modules.yml, device-modules.yml and
 vendor-modules.yml. Each runs a Kleaf build on ubuntu-24.04 with the AOSP
 main-kernel-build-2024 prebuilts and Clang r510928, and uploads its own
-artifacts.
+artifacts. build.yml builds everything and publishes a GitHub release with
+dist.tar.gz and every module as a separate asset.

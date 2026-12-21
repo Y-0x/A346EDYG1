@@ -2,9 +2,14 @@ name: Vendor modules
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag
+        required: false
+        default: ''
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   vendor-modules:
@@ -43,17 +48,31 @@ jobs:
         run: |
           set -euo pipefail
           src=src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_customer_modules_install.user
-          mkdir -p artifacts/vendor-modules
+          mkdir -p artifacts/vendor-modules artifacts/modules
           for f in "$src"/*.ko; do
             name=$(basename "$f")
             if ! grep -qxF "$name" /tmp/device-modules.txt; then
               cp "$f" artifacts/vendor-modules/
+              cp "$f" "artifacts/modules/vendor-$name"
             fi
           done
-          tar -czf artifacts/vendor-modules.tar.gz -C artifacts/vendor-modules .
+          tar -czf artifacts/dist.tar.gz -C artifacts/vendor-modules .
 
-      - name: Upload
+      - name: Upload dist
         uses: actions/upload-artifact@v7
         with:
-          name: vendor-modules
-          path: artifacts/vendor-modules.tar.gz
+          name: dist
+          path: artifacts/dist.tar.gz
+
+      - name: Release
+        if: inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="${{ inputs.release_tag }}"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --title "$tag" --notes "A346EDYG1 kernel build"
+          fi
+          gh release upload "$tag" artifacts/modules/*.ko artifacts/dist.tar.gz --clobber

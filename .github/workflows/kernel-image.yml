@@ -41,9 +41,16 @@ jobs:
           dir=src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user
           mkdir -p artifacts
           tar -czf artifacts/kernel-image.tar.gz -C "$dir" Image.gz Image.lz4
+          tar -czf artifacts/dist.tar.gz -C "$dir" Image.gz Image.lz4
 
       - name: Upload
         uses: actions/upload-artifact@v7
         with:
           name: kernel-image
           path: artifacts/kernel-image.tar.gz
+
+      - name: Upload dist
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: artifacts/dist.tar.gz

@@ -1,0 +1,144 @@
+name: Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/kleaf-setup
+
+      - name: Build
+        working-directory: src/kernel
+        run: |
+          set -e
+          export DEVICE_MODULES_DIR=kernel_device_modules-6.6
+          export BUILD_CONFIG=../out/target/product/a34x/obj/KERNEL_OBJ/build.config
+          export OUT_DIR=../out/target/product/a34x/obj/KLEAF_OBJ
+          export DIST_DIR=../out/target/product/a34x/obj/KLEAF_OBJ/dist
+          export DEFCONFIG_OVERLAYS="mt6877_overlay.config mt6877_teegris_5_overlay.config"
+          export PROJECT=mgk_64_k66
+          export MODE=user
+          . kernel_device_modules-6.6/kernel/kleaf/_setup_env.sh
+          bash kernel_device_modules-6.6/build.sh
+          tools/bazel --output_user_root="$OUT_DIR" \
+            --output_base="$OUT_DIR/bazel/output_user_root/output_base" \
+            build --config=stamp \
+            --repo_manifest="$ROOT_DIR/$DEVICE_MODULES_DIR/fake_manifest.xml" \
+            --experimental_writable_outputs --noenable_bzlmod \
+            --//build/bazel_mgk_rules:kernel_version=6.6 \
+            //kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user_headers \
+            //kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user_uapi_headers
+
+      - name: Package
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          bin=src/kernel/bazel-bin/kernel_device_modules-6.6
+          dist=src/out/target/product/a34x/obj/KLEAF_OBJ/dist/kernel_device_modules-6.6
+          dist_kernel="$dist/mgk_64_k66_kernel_aarch64.user"
+          stage=artifacts/dist
+          work="$PWD"
+          mkdir -p "$stage/kernel" "$stage/kernel-headers" "$stage/out-of-tree" \
+            "$stage/kernel-modules" "$stage/device-modules" "$stage/vendor-modules" \
+            artifacts/assets
+
+          cp "$dist_kernel/Image" "$dist_kernel/Image.gz" "$dist_kernel/Image.lz4" \
+            "$dist_kernel/System.map" "$dist_kernel/modules.builtin" \
+            "$dist_kernel/modules.builtin.modinfo" "$dist_kernel/vmlinux" \
+            "$dist_kernel/vmlinux.symvers" "$stage/kernel/"
+          cp "$bin/mgk_64_k66_kernel_aarch64.user_headers/kernel-headers.tar.gz" \
+            "$bin/mgk_64_k66_kernel_aarch64.user_uapi_headers/kernel-uapi-headers.tar.gz" \
+            "$stage/kernel-headers/"
+          cp "$bin/mgk_64_k66_kernel_aarch64.user/Module.symvers" \
+            "$bin/mgk_64_k66_kernel_aarch64.user/System.map" "$stage/out-of-tree/"
+
+          (
+            cd "$dist_kernel"
+            find . -name '*.ko' -print0 | tar --null -cf - -T - | tar -xf - -C "$work/artifacts/dist/kernel-modules"
+          )
+          (
+            cd "$bin/mgk_64_k66_modules.user"
+            find . -name '*.ko' -print0 | tar --null -cf - -T - | tar -xf - -C "$work/artifacts/dist/device-modules"
+          )
+
+          (cd "$stage/device-modules" && find . -name '*.ko' -printf '%f\n' | sort -u) > /tmp/device-modules.txt
+          for f in "$dist/mgk_64_k66_customer_modules_install.user"/*.ko; do
+            name=$(basename "$f")
+            if ! grep -qxF "$name" /tmp/device-modules.txt; then
+              cp "$f" "$stage/vendor-modules/$name"
+            fi
+          done
+
+          while IFS= read -r -d '' f; do
+            cp "$f" "artifacts/assets/kernel-$(basename "$f")"
+          done < <(find "$stage/kernel-modules" -name '*.ko' -print0)
+          while IFS= read -r -d '' f; do
+            cp "$f" "artifacts/assets/device-$(basename "$f")"
+          done < <(find "$stage/device-modules" -name '*.ko' -print0)
+          while IFS= read -r -d '' f; do
+            cp "$f" "artifacts/assets/vendor-$(basename "$f")"
+          done < <(find "$stage/vendor-modules" -name '*.ko' -print0)
+
+          kc=$(find "$stage/kernel-modules" -name '*.ko' | wc -l | tr -d ' ')
+          dc=$(find "$stage/device-modules" -name '*.ko' | wc -l | tr -d ' ')
+          vc=$(find "$stage/vendor-modules" -name '*.ko' | wc -l | tr -d ' ')
+          total=$((kc + dc + vc))
+
+          tar -czf artifacts/dist.tar.gz -C "$stage" .
+
+          cat > release-notes.md <<EOF
+          # A346EDYG1 SM-A346E kernel
+
+          Samsung Galaxy A34 5G kernel release A346EXXSADYG1, Linux 6.6.50.
+
+          ## Build
+
+          - Device: SM-A346E
+          - Project: mgk_64_k66
+          - Mode: user
+          - Compiler: Android (11368308, +pgo, +bolt, +lto, +mlgo, based on r510928) clang version 18.0.0 (https://android.googlesource.com/toolchain/llvm-project 477610d4d0d988e69dbc3fae4fe86bff3f07f2b5)
+          - Workflow run: $RUN_URL
+
+          ## Downloads
+
+          - dist.tar.gz - complete build output
+          - individual modules: kernel-NAME.ko, device-NAME.ko, vendor-NAME.ko
+
+          ## Contents
+
+          - Kernel image: Image, Image.gz, Image.lz4
+          - Kernel outputs: System.map, Module.symvers, modules.builtin, modules.builtin.modinfo, vmlinux, vmlinux.symvers
+          - Headers: kernel-headers.tar.gz, kernel-uapi-headers.tar.gz
+          - Kernel modules: $kc
+          - Device modules: $dc
+          - Vendor modules: $vc
+          - Total modules: $total
+          EOF
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="${{ inputs.tag }}"
+          title="A346EDYG1 $tag"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --title "$title" --notes-file release-notes.md
+          else
+            gh release create "$tag" --title "$title" --notes-file release-notes.md
+          fi
+          gh release upload "$tag" artifacts/dist.tar.gz artifacts/assets/*.ko --clobber

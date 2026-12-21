@@ -2,9 +2,14 @@ name: Device modules
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag
+        required: false
+        default: ''
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   device-modules:
@@ -39,14 +44,30 @@ jobs:
           set -euo pipefail
           dir=src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_modules.user
           artifacts="$PWD/artifacts"
-          mkdir -p "$artifacts"
+          mkdir -p "$artifacts/modules"
           (
             cd "$dir"
-            find . -name '*.ko' -print0 | tar --null -czf "$artifacts/device-modules.tar.gz" -T -
+            find . -name '*.ko' -print0 | tar --null -czf "$artifacts/dist.tar.gz" -T -
+            while IFS= read -r -d '' f; do
+              cp "$f" "$artifacts/modules/device-$(basename "$f")"
+            done < <(find . -name '*.ko' -print0)
           )
 
-      - name: Upload
+      - name: Upload dist
         uses: actions/upload-artifact@v7
         with:
-          name: device-modules
-          path: artifacts/device-modules.tar.gz
+          name: dist
+          path: artifacts/dist.tar.gz
+
+      - name: Release
+        if: inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="${{ inputs.release_tag }}"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --title "$tag" --notes "A346EDYG1 kernel build"
+          fi
+          gh release upload "$tag" artifacts/modules/*.ko artifacts/dist.tar.gz --clobber
