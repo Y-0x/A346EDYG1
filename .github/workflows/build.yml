@@ -1,0 +1,85 @@
+name: Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kernel:
+    # Hosted 4-core runner; a cold build can exceed the 350 min job limit.
+    # Each stage is a separate step so a timeout keeps earlier output.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo apt-get clean
+          df -h /
+
+      - name: Fetch clang
+        run: |
+          dest="$HOME/.cache/a346-clang/clang-r510928"
+          if [ ! -x "$dest/bin/clang" ]; then
+            mkdir -p "$dest"
+            curl -fsSL \
+              "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android15-release/clang-r510928.tar.gz" \
+              -o /tmp/clang-r510928.tar.gz
+            tar -xzf /tmp/clang-r510928.tar.gz -C "$dest"
+          fi
+          "$dest/bin/clang" --version | head -1
+
+      - name: Configure
+        timeout-minutes: 15
+        run: |
+          . .github/log-step.sh
+          log_step configure ./build.py config \
+            --clang "$HOME/.cache/a346-clang/clang-r510928"
+
+      - name: Build kernel
+        timeout-minutes: 210
+        run: |
+          . .github/log-step.sh
+          log_step kernel ./build.py kernel \
+            --jobs "$(nproc)" --clang "$HOME/.cache/a346-clang/clang-r510928"
+
+      - name: Build modules
+        timeout-minutes: 45
+        run: |
+          . .github/log-step.sh
+          log_step modules ./build.py modules \
+            --jobs "$(nproc)" --clang "$HOME/.cache/a346-clang/clang-r510928"
+
+      - name: Build device modules
+        timeout-minutes: 60
+        run: |
+          . .github/log-step.sh
+          log_step devmodules ./build.py devmodules \
+            --jobs "$(nproc)" --clang "$HOME/.cache/a346-clang/clang-r510928"
+
+      - name: Build vendor modules
+        timeout-minutes: 75
+        run: |
+          . .github/log-step.sh
+          log_step extmodules ./build.py extmodules \
+            --jobs "$(nproc)" --clang "$HOME/.cache/a346-clang/clang-r510928"
+
+      - name: Collect dist
+        timeout-minutes: 15
+        run: |
+          . .github/log-step.sh
+          log_step dist ./build.py dist \
+            --clang "$HOME/.cache/a346-clang/clang-r510928"
+
+      - name: Upload dist
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: warn

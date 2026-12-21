@@ -1,0 +1,15 @@
+# Samsung source drop archives
+*.zip
+
+# Local build artefacts
+dist/
+out/
+out-cold/
+logs/
+.build-gen/
+
+# Scratch / generated
+__pycache__/
+*.tmp
+.tools/
+backup/
