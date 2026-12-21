@@ -73,14 +73,15 @@ To build with a clang binary or bin directory elsewhere:
 
 ## CI
 
-.github/workflows/build.yml runs one workflow_dispatch job on ubuntu-24.04.
-It frees runner disk, downloads clang-r510928 from the android15-release
-archive, runs each stage in a separate step with a timeout, and uploads
-dist/ as an artifact.
+.github/workflows/build.yml runs one workflow_dispatch job on ubuntu-24.04
+that builds the kernel with Kleaf (Bazel), as Samsung's build_kernel.sh
+does. It frees runner disk, fetches the AOSP prebuilts and repositories
+Samsung's release expects from the main-kernel-build-2024 branch, generates
+the build config with gen_build_config.py, runs
+kernel_device_modules-6.6/build.sh and uploads the Kleaf dist directory as
+an artifact.
 
-Timeouts in minutes: configure 15, kernel 210, modules 45, devmodules 60,
-extmodules 75, dist 15, job 350. A hosted runner has about 35 GB free after
-cleanup; a cold build needs about 15 GB. A cold build on the 4-core hosted
-runner can exceed the job timeout.
-
-There is no Kleaf job: the AOSP prebuilt set is x86_64 only.
+The build uses Clang r510928 (Android (11368308, +pgo, +bolt, +lto, +mlgo,
+based on r510928) clang version 18.0.0), the stock Samsung boot toolchain,
+together with the matching AOSP Bazel, JDK 11, NDK r26 sysroot and GCC 4.8
+host prebuilts. The job timeout is 350 minutes.

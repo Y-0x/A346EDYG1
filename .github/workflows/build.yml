@@ -1,4 +1,4 @@
-name: Build
+name: Kernel build (Kleaf)
 
 on:
   workflow_dispatch:
@@ -6,80 +6,146 @@ on:
 permissions:
   contents: read
 
+env:
+  AOSP_MIRROR: https://android.googlesource.com
+  AOSP_BRANCH: main-kernel-build-2024
+  CLANG_RELEASE: r510928
+
 jobs:
-  kernel:
-    # Hosted 4-core runner; a cold build can exceed the 350 min job limit.
-    # Each stage is a separate step so a timeout keeps earlier output.
+  kleaf:
+    name: Build SM-A346E kernel with Kleaf (Bazel)
     runs-on: ubuntu-24.04
     timeout-minutes: 350
-    steps:
-      - uses: actions/checkout@v4
 
-      - name: Free disk space
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+
+      - name: Free runner disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
             /opt/hostedtoolcache/CodeQL /usr/local/share/boost
           sudo apt-get clean
           df -h /
 
-      - name: Fetch clang
+      - name: Install Clang r510928 toolchain
         run: |
-          dest="$HOME/.cache/a346-clang/clang-r510928"
-          if [ ! -x "$dest/bin/clang" ]; then
+          set -euo pipefail
+          clang_dir=src/kernel/prebuilts/clang/host/linux-x86
+          mkdir -p "$clang_dir/clang-$CLANG_RELEASE" "$clang_dir/kleaf"
+          archive="$AOSP_MIRROR/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/$AOSP_BRANCH"
+          curl -fsSL --retry 5 --retry-delay 5 "$archive/clang-$CLANG_RELEASE.tar.gz" \
+            | tar -xz -C "$clang_dir/clang-$CLANG_RELEASE"
+          curl -fsSL --retry 5 --retry-delay 5 "$archive/kleaf.tar.gz" \
+            | tar -xz -C "$clang_dir/kleaf"
+
+      - name: Verify Clang r510928 version
+        run: |
+          set -euo pipefail
+          clang=src/kernel/prebuilts/clang/host/linux-x86/clang-r510928/bin/clang
+          "$clang" --version | head -n 1
+          "$clang" --version | head -n 1 | grep -F \
+            'Android (11368308, +pgo, +bolt, +lto, +mlgo, based on r510928) clang version 18.0.0 (https://android.googlesource.com/toolchain/llvm-project 477610d4d0d988e69dbc3fae4fe86bff3f07f2b5)'
+
+      - name: Install AOSP toolchains and build tools
+        run: |
+          set -euo pipefail
+          prebuilts=src/kernel/prebuilts
+
+          fetch_archive() {
+            local repo=$1 dest=$2
             mkdir -p "$dest"
-            curl -fsSL \
-              "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android15-release/clang-r510928.tar.gz" \
-              -o /tmp/clang-r510928.tar.gz
-            tar -xzf /tmp/clang-r510928.tar.gz -C "$dest"
-          fi
-          "$dest/bin/clang" --version | head -1
+            curl -fsSL --retry 5 --retry-delay 5 \
+              "$AOSP_MIRROR/$repo/+archive/refs/heads/$AOSP_BRANCH.tar.gz" \
+              | tar -xz -C "$dest"
+          }
 
-      - name: Configure
-        timeout-minutes: 15
+          fetch_tree() {
+            local repo=$1 tree=$2 dest=$3
+            mkdir -p "$dest"
+            curl -fsSL --retry 5 --retry-delay 5 \
+              "$AOSP_MIRROR/$repo/+archive/refs/heads/$AOSP_BRANCH/$tree.tar.gz" \
+              | tar -xz -C "$dest"
+          }
+
+          fetch_archive platform/prebuilts/build-tools "$prebuilts/build-tools"
+          fetch_archive kernel/prebuilts/build-tools "$prebuilts/kernel-build-tools"
+
+          fetch_tree platform/prebuilts/jdk/jdk11 linux-x86 \
+            "$prebuilts/jdk/jdk11/linux-x86"
+          fetch_tree toolchain/prebuilts/ndk/r26 \
+            toolchains/llvm/prebuilt/linux-x86_64/sysroot \
+            "$prebuilts/ndk-r26/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+
+          gcc_repo=platform/prebuilts/gcc/linux-x86/host/x86_64-linux-glibc2.17-4.8
+          gcc_dir=$prebuilts/gcc/linux-x86/host/x86_64-linux-glibc2.17-4.8
+          fetch_tree "$gcc_repo" x86_64-linux/lib64 "$gcc_dir/x86_64-linux/lib64"
+          fetch_tree "$gcc_repo" lib/gcc/x86_64-linux/4.8.3 \
+            "$gcc_dir/lib/gcc/x86_64-linux/4.8.3"
+          fetch_tree "$gcc_repo" sysroot "$gcc_dir/sysroot"
+          curl -fsSL --retry 5 --retry-delay 5 \
+            "$AOSP_MIRROR/$gcc_repo/+/refs/heads/$AOSP_BRANCH/BUILD.bazel?format=TEXT" \
+            | base64 -d > "$gcc_dir/BUILD.bazel"
+
+      - name: Install AOSP Bazel repositories
         run: |
-          . .github/log-step.sh
-          log_step configure ./build.py config \
-            --clang "$HOME/.cache/a346-clang/clang-r510928"
+          set -euo pipefail
 
-      - name: Build kernel
-        timeout-minutes: 210
+          fetch_archive() {
+            local repo=$1 dest=$2
+            mkdir -p "$dest"
+            curl -fsSL --retry 5 --retry-delay 5 \
+              "$AOSP_MIRROR/$repo/+archive/refs/heads/$AOSP_BRANCH.tar.gz" \
+              | tar -xz -C "$dest"
+          }
+
+          fetch_archive platform/build/bazel_common_rules src/build/bazel_common_rules
+          fetch_archive platform/system/tools/mkbootimg src/system/tools/mkbootimg
+          fetch_archive platform/external/bazel-skylib src/external/bazel-skylib
+          fetch_archive platform/external/bazelbuild-rules_cc src/external/bazelbuild-rules_cc
+          fetch_archive platform/external/bazelbuild-rules_pkg src/external/bazelbuild-rules_pkg
+          fetch_archive platform/external/bazelbuild-rules_python src/external/bazelbuild-rules_python
+          fetch_archive platform/external/libcap src/external/libcap
+          fetch_archive platform/external/libcap-ng src/external/libcap-ng
+          fetch_archive platform/external/python/absl-py src/external/python/absl-py
+
+      - name: Configure kernel build
+        working-directory: src/kernel
         run: |
-          . .github/log-step.sh
-          log_step kernel ./build.py kernel \
-            --jobs "$(nproc)" --clang "$HOME/.cache/a346-clang/clang-r510928"
+          python3 kernel_device_modules-6.6/scripts/gen_build_config.py \
+            --kernel-defconfig mediatek-bazel_defconfig \
+            --kernel-defconfig-overlays "mt6877_overlay.config mt6877_teegris_5_overlay.config" \
+            --kernel-build-config-overlays "" \
+            -m user \
+            -o ../out/target/product/a34x/obj/KERNEL_OBJ/build.config
 
-      - name: Build modules
-        timeout-minutes: 45
+      - name: Build kernel and modules with Kleaf
+        working-directory: src/kernel
         run: |
-          . .github/log-step.sh
-          log_step modules ./build.py modules \
-            --jobs "$(nproc)" --clang "$HOME/.cache/a346-clang/clang-r510928"
+          export DEVICE_MODULES_DIR="kernel_device_modules-6.6"
+          export BUILD_CONFIG="../out/target/product/a34x/obj/KERNEL_OBJ/build.config"
+          export OUT_DIR="../out/target/product/a34x/obj/KLEAF_OBJ"
+          export DIST_DIR="../out/target/product/a34x/obj/KLEAF_OBJ/dist"
+          export DEFCONFIG_OVERLAYS="mt6877_overlay.config mt6877_teegris_5_overlay.config"
+          export PROJECT="mgk_64_k66"
+          export MODE="user"
+          ./kernel_device_modules-6.6/build.sh
 
-      - name: Build device modules
-        timeout-minutes: 60
+      - name: Verify Kleaf build outputs
         run: |
-          . .github/log-step.sh
-          log_step devmodules ./build.py devmodules \
-            --jobs "$(nproc)" --clang "$HOME/.cache/a346-clang/clang-r510928"
+          set -euo pipefail
+          dist=src/out/target/product/a34x/obj/KLEAF_OBJ/dist
+          image="$dist/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user/Image.gz"
+          test -s "$image"
+          echo "Kernel image:"
+          ls -lh "$image"
+          echo "Kernel modules: $(find "$dist" -name '*.ko' | wc -l)"
+          du -sh "$dist"
 
-      - name: Build vendor modules
-        timeout-minutes: 75
-        run: |
-          . .github/log-step.sh
-          log_step extmodules ./build.py extmodules \
-            --jobs "$(nproc)" --clang "$HOME/.cache/a346-clang/clang-r510928"
-
-      - name: Collect dist
-        timeout-minutes: 15
-        run: |
-          . .github/log-step.sh
-          log_step dist ./build.py dist \
-            --clang "$HOME/.cache/a346-clang/clang-r510928"
-
-      - name: Upload dist
+      - name: Upload Kleaf dist artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: dist
-          path: dist/
+          name: a34x-kleaf-dist
+          path: src/out/target/product/a34x/obj/KLEAF_OBJ/dist/
           if-no-files-found: warn
