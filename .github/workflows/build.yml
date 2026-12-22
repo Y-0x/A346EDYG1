@@ -30,8 +30,8 @@ jobs:
           export DEFCONFIG_OVERLAYS="mt6877_overlay.config mt6877_teegris_5_overlay.config"
           export PROJECT=mgk_64_k66
           export MODE=user
-          . kernel_device_modules-6.6/kernel/kleaf/_setup_env.sh
           bash kernel_device_modules-6.6/build.sh
+          . kernel_device_modules-6.6/kernel/kleaf/_setup_env.sh
           tools/bazel --output_user_root="$OUT_DIR" \
             --output_base="$OUT_DIR/bazel/output_user_root/output_base" \
             build --config=stamp \
