@@ -1,41 +1,45 @@
-# A346EDYG1
+# A346EDYG1 kernel source and build
 
-Samsung SM-A346E (Galaxy A34 5G, MediaTek MT6877) kernel source for release
-A346EXXSADYG1, based on Linux 6.6.50, with a host-clang build driver.
+This repository contains the Samsung SM-A346E Galaxy A34 5G kernel source for release A346EXXSADYG1. `build.py` builds the kernel and modules with a host Clang toolchain, and `.github/` holds the Kleaf workflows that build and release the same outputs.
 
-## Source tree
+## Source layout
 
-`src/` holds the source as released by Samsung with the A346EXXSADYG1 update
-applied. See `docs/sources.md` for the download location and checksums.
+Samsung’s A346EXXSADYG1 release contains the code under `src/`. The tree has four top-level entries:
 
-    src/kernel-6.6/      Linux kernel tree
-    src/kernel/          device modules, Kleaf rules, configs
-    src/vendor/          MediaTek vendor modules
-    src/build_kernel.sh  Samsung build entry
+- **`src/kernel-6.6/`**: Linux 6.6.50 kernel tree
+- **`src/kernel/`**: device modules, Kleaf rules, and configs
+- **`src/vendor/`**: MediaTek vendor modules
+- **`src/build_kernel.sh`**: Samsung’s Bazel entry script
 
-## Building
+Read [`docs/sources.md`](docs/sources.md) for the download location and checksums.
 
-`build.py` builds the kernel and modules with a host clang:
+## Build the kernel
 
-    ./build.py config
-    ./build.py kernel     --jobs 4
-    ./build.py modules    --jobs 4
-    ./build.py devmodules --jobs 4
-    ./build.py extmodules --jobs 4
-    ./build.py dist
+Run these build steps from the repository root with `build.py`. It needs Python 3.10 or later.
 
-Or run all stages in order:
+The stage commands build one part at a time and write output to `out/a34x`:
 
-    ./build.py all --jobs 4
+```bash
+./build.py config
+./build.py kernel     --jobs 4
+./build.py modules    --jobs 4
+./build.py devmodules --jobs 4
+./build.py extmodules --jobs 4
+./build.py dist
+```
 
-Build output goes to `out/` (default `out/<device>`), and `dist` collects the
-boot image, `System.map`, symbol versions and kernel modules.
+Run every stage in order with one command:
 
-Requirements: clang and ld.lld, make, Python 3.10 or later, and about 20 GB
-of free disk space. Options, exit codes and CI notes are in
-`docs/building.md`; known issues are in `docs/known-issues.md`.
+```bash
+./build.py all --jobs 4
+```
 
-## License
+`dist/` collects the boot image, `System.map`, symbol versions, and kernel modules. For options and exit codes, read [`docs/building.md`](docs/building.md). For open issues, read [`docs/known-issues.md`](docs/known-issues.md).
 
-Samsung's sources under `src/` are licensed under GPL-2.0. `build.py` and
-the files outside `src/` are licensed under GPL-3.0; see `LICENSE`.
+## Build requirements
+
+You’ll need Clang, `ld.lld`, `make`, Python 3.10 or later, and 20 GB of free disk space.
+
+## License terms
+
+Samsung’s source under `src/` uses the GNU General Public License v2.0 (GPL-2.0). `build.py` and files outside `src/` use GPL-3.0; see [`LICENSE`](LICENSE).
