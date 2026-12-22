@@ -53,7 +53,7 @@ jobs:
           work="$PWD"
           mkdir -p "$stage/kernel" "$stage/kernel-headers" "$stage/out-of-tree" \
             "$stage/kernel-modules" "$stage/device-modules" "$stage/vendor-modules" \
-            artifacts/assets
+            artifacts/assets artifacts/stage-symvers
 
           cp "$dist_kernel/Image" "$dist_kernel/Image.gz" "$dist_kernel/Image.lz4" \
             "$dist_kernel/System.map" "$dist_kernel/modules.builtin" \
@@ -82,15 +82,16 @@ jobs:
             fi
           done
 
-          while IFS= read -r -d '' f; do
-            cp "$f" "artifacts/assets/kernel-$(basename "$f")"
-          done < <(find "$stage/kernel-modules" -name '*.ko' -print0)
-          while IFS= read -r -d '' f; do
-            cp "$f" "artifacts/assets/device-$(basename "$f")"
-          done < <(find "$stage/device-modules" -name '*.ko' -print0)
-          while IFS= read -r -d '' f; do
-            cp "$f" "artifacts/assets/vendor-$(basename "$f")"
-          done < <(find "$stage/vendor-modules" -name '*.ko' -print0)
+          tar -czf artifacts/assets/kernel-image.tar.gz -C "$stage/kernel" Image Image.gz Image.lz4
+          tar -czf artifacts/assets/vmlinux.tar.gz -C "$stage/kernel" vmlinux
+          tar -czf artifacts/assets/system-map.tar.gz -C "$stage/kernel" System.map
+          cp "$stage/out-of-tree/Module.symvers" "$stage/kernel/vmlinux.symvers" artifacts/stage-symvers/
+          tar -czf artifacts/assets/symvers.tar.gz -C artifacts/stage-symvers Module.symvers vmlinux.symvers
+          cp "$stage/kernel-headers/kernel-headers.tar.gz" artifacts/assets/kernel-headers.tar.gz
+          cp "$stage/kernel-headers/kernel-uapi-headers.tar.gz" artifacts/assets/kernel-uapi-headers.tar.gz
+          tar -czf artifacts/assets/kernel-modules.tar.gz -C "$stage/kernel-modules" .
+          tar -czf artifacts/assets/device-modules.tar.gz -C "$stage/device-modules" .
+          tar -czf artifacts/assets/vendor-modules.tar.gz -C "$stage/vendor-modules" .
 
           kc=$(find "$stage/kernel-modules" -name '*.ko' | wc -l | tr -d ' ')
           dc=$(find "$stage/device-modules" -name '*.ko' | wc -l | tr -d ' ')
@@ -114,8 +115,16 @@ jobs:
 
           ## Downloads
 
+          - kernel-image.tar.gz - Image, Image.gz, Image.lz4
+          - vmlinux.tar.gz - vmlinux
+          - system-map.tar.gz - System.map
+          - symvers.tar.gz - Module.symvers, vmlinux.symvers
+          - kernel-headers.tar.gz - kernel headers
+          - kernel-uapi-headers.tar.gz - UAPI headers
+          - kernel-modules.tar.gz - $kc kernel modules
+          - device-modules.tar.gz - $dc device modules
+          - vendor-modules.tar.gz - $vc vendor modules
           - dist.tar.gz - complete build output
-          - individual modules: kernel-NAME.ko, device-NAME.ko, vendor-NAME.ko
 
           ## Contents
 
@@ -141,4 +150,4 @@ jobs:
           else
             gh release create "$tag" --title "$title" --notes-file release-notes.md
           fi
-          gh release upload "$tag" artifacts/dist.tar.gz artifacts/assets/*.ko --clobber
+          gh release upload "$tag" artifacts/dist.tar.gz artifacts/assets/*.tar.gz --clobber
