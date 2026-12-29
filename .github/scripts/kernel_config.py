@@ -297,19 +297,21 @@ def verify(root: Path, artifact_dir: Path, config_path: Path | None = None) -> i
                 else:
                     failed.append(symbol)
                     failed_all.append(f"{profile.get('name')}:{symbol}")
-            report_profiles.append(
-                {
-                    "name": profile.get("name"),
-                    "source": profile.get("source"),
-                    "sha256": profile.get("sha256"),
-                    "overlay": profile.get("overlay"),
-                    "requested": requested,
-                    "results": results,
-                    "enabled": enabled,
-                    "disabled": disabled,
-                    "failed": failed,
-                }
-            )
+            report_profile = {
+                "name": profile.get("name"),
+                "source": profile.get("source"),
+                "sha256": profile.get("sha256"),
+                "overlay": profile.get("overlay"),
+                "requested": requested,
+                "results": results,
+                "enabled": enabled,
+                "disabled": disabled,
+                "failed": failed,
+            }
+            for key in ("integration_id", "variant_id", "variant_name"):
+                if key in profile:
+                    report_profile[key] = profile[key]
+            report_profiles.append(report_profile)
             total["applied"] += len(enabled) + len(disabled)
             total["changed"] += sum(
                 1 for item in results if item["status"] == "changed"

@@ -7,7 +7,6 @@ default_variant = "stable"
 
 kernel_root = "src/kernel-6.6"
 required_paths = ["drivers"]
-built_in = true
 
 commands = [
     "curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s dev"

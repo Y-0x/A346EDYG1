@@ -29,7 +29,6 @@ TOP_KEYS = {
     "default_variant",
     "kernel_root",
     "required_paths",
-    "built_in",
     "commands",
     "config",
     "module_paths",
@@ -41,7 +40,6 @@ VARIANT_KEYS = {
     "description",
     "commands",
     "config",
-    "built_in",
     "module_paths",
 }
 
@@ -57,7 +55,6 @@ class Variant:
     description: str
     commands: tuple[str, ...]
     config: dict[str, str]
-    built_in: bool
     module_paths: tuple[str, ...]
 
 
@@ -70,7 +67,6 @@ class Integration:
     default_variant: str | None
     kernel_root: str
     required_paths: tuple[str, ...]
-    built_in: bool
     commands: tuple[str, ...]
     config: dict[str, str]
     module_paths: tuple[str, ...]
@@ -179,12 +175,9 @@ def load_integration_file(path: Path) -> Integration:
     )
     kernel_root = safe_rel_path(data.get("kernel_root"), f"{path}.kernel_root")
     required_paths = parse_paths(data.get("required_paths", []), f"{path}.required_paths")
-    built_in = expect_bool(data.get("built_in", True), f"{path}.built_in")
     commands = parse_commands(data.get("commands", []), f"{path}.commands")
     config = parse_config_table(data.get("config", {}), f"{path}.config")
     module_paths = parse_paths(data.get("module_paths", []), f"{path}.module_paths")
-    if built_in and module_paths:
-        raise IntegrationError(f"{path}: module_paths requires built_in = false")
     raw_variants = data.get("variants", [])
     if not isinstance(raw_variants, list):
         raise IntegrationError(f"{path}.variants must be an array")
@@ -214,20 +207,13 @@ def load_integration_file(path: Path) -> Integration:
         vconfig = copy.deepcopy(config)
         if "config" in table:
             vconfig.update(parse_config_table(table["config"], f"{loc}.config"))
-        vbuilt_in = (
-            expect_bool(table["built_in"], f"{loc}.built_in")
-            if "built_in" in table
-            else built_in
-        )
         vmodule_paths = (
             parse_paths(table["module_paths"], f"{loc}.module_paths")
             if "module_paths" in table
             else module_paths
         )
-        if vbuilt_in and vmodule_paths:
-            raise IntegrationError(f"{loc}: module_paths requires built_in = false")
         variants.append(
-            Variant(vid, vname, vdesc, vcommands, vconfig, vbuilt_in, vmodule_paths)
+            Variant(vid, vname, vdesc, vcommands, vconfig, vmodule_paths)
         )
         variant_ids.add(vid)
         variant_names.add(vname.lower())
@@ -249,7 +235,6 @@ def load_integration_file(path: Path) -> Integration:
         default_variant=default_variant,
         kernel_root=kernel_root,
         required_paths=required_paths,
-        built_in=built_in,
         commands=commands,
         config=config,
         module_paths=module_paths,
@@ -352,18 +337,16 @@ def resolve_selected(
 
 def selected_properties(
     integration: Integration, variant: Variant | None
-) -> tuple[tuple[str, ...], dict[str, str], bool, tuple[str, ...]]:
+) -> tuple[tuple[str, ...], dict[str, str], tuple[str, ...]]:
     if variant is None:
         return (
             integration.commands,
             copy.deepcopy(integration.config),
-            integration.built_in,
             integration.module_paths,
         )
     return (
         variant.commands,
         copy.deepcopy(variant.config),
-        variant.built_in,
         variant.module_paths,
     )
 
@@ -450,10 +433,9 @@ def write_artifacts(
         variant_text = (
             f"{variant.get('name')} (`{variant.get('id')}`)" if variant else "default"
         )
-        mode = "built-in" if entry.get("built_in") else "loadable modules"
         lines.append(
             f"- `{entry['id']}` (`{entry['name']}`): "
-            f"variant {variant_text}, {mode}, status `{entry.get('status')}`"
+            f"variant {variant_text}, status `{entry.get('status')}`"
         )
     (artifact_dir / "release-notes.md").write_text(
         "\n".join(lines) + "\n", encoding="utf-8"
@@ -477,13 +459,12 @@ def apply_integrations(
                     "name": integration.name,
                     "selected": False,
                     "variant": None,
-                    "built_in": integration.built_in,
                     "status": "disabled",
                 }
             )
             continue
         _integration, variant = selected_map[integration.id]
-        commands, config, built_in, module_paths = selected_properties(
+        commands, config, module_paths = selected_properties(
             integration, variant
         )
         kernel_root = resolve_under(root, integration.kernel_root, "kernel_root")
@@ -507,16 +488,12 @@ def apply_integrations(
                 if variant
                 else None
             ),
-            "built_in": built_in,
             "kernel_root": integration.kernel_root,
             "config": config,
             "commands": len(commands),
             "status": "pending",
         }
-        before_dirs: set[str] | None = None
-        before_files: dict[str, tuple[int, int]] | None = None
-        if not built_in:
-            before_dirs, before_files = snapshot_tree(kernel_root)
+        before_dirs, before_files = snapshot_tree(kernel_root)
         try:
             execute_commands(integration, variant, root, kernel_root, commands)
         except Exception:
@@ -524,23 +501,21 @@ def apply_integrations(
             entries.append(entry)
             write_artifacts(root, artifact_dir, entries)
             raise
-        if not built_in:
-            after_dirs, after_files = snapshot_tree(kernel_root)
-            new_dirs = sorted(after_dirs - (before_dirs or set()))
-            derived_roots: list[str] = []
-            for directory in new_dirs:
-                if any(directory == root_dir or directory.startswith(root_dir + "/") for root_dir in derived_roots):
-                    continue
-                derived_roots.append(directory)
-            roots = list(module_paths) if module_paths else derived_roots
-            prebuilt = sorted(
-                path
-                for path, meta in after_files.items()
-                if path.endswith(".ko")
-                and (before_files or {}).get(path) != meta
-            )
-            entry["module_paths"] = roots
-            entry["prebuilt_modules"] = prebuilt
+        after_dirs, after_files = snapshot_tree(kernel_root)
+        new_dirs = sorted(after_dirs - before_dirs)
+        derived_roots: list[str] = []
+        for directory in new_dirs:
+            if any(directory == root_dir or directory.startswith(root_dir + "/") for root_dir in derived_roots):
+                continue
+            derived_roots.append(directory)
+        roots = list(module_paths) if module_paths else derived_roots
+        prebuilt = sorted(
+            path
+            for path, meta in after_files.items()
+            if path.endswith(".ko") and before_files.get(path) != meta
+        )
+        entry["module_paths"] = roots
+        entry["prebuilt_modules"] = prebuilt
         entry["status"] = "applied"
         entries.append(entry)
     if integration_digest(root) != definitions_before:
@@ -612,6 +587,9 @@ def update_after_verify(
                     failed.append(
                         f"{key[0]}:{key[1]}:{item.get('symbol')}:{item.get('status')}"
                     )
+        if not any(str(value) == "m" for value in entry["final_config"].values()):
+            entry.pop("module_paths", None)
+            entry.pop("prebuilt_modules", None)
     write_artifacts(root, artifact_dir, entries)
     return failed
 def find_staging_archives(root: Path) -> list[Path]:
@@ -749,15 +727,23 @@ def package_modules(
     entries = data.get("integrations", [])
     if not isinstance(entries, list):
         raise IntegrationError("invalid integration metadata entry list")
-    selected_modules = [
-        entry
-        for entry in entries
-        if isinstance(entry, dict)
-        and entry.get("selected")
-        and entry.get("built_in") is False
-    ]
+    selected_modules: list[dict[str, object]] = []
+    for entry in entries:
+        if not isinstance(entry, dict) or not entry.get("selected"):
+            continue
+        final_config = entry.get("final_config")
+        if not isinstance(final_config, dict):
+            raise IntegrationError(
+                f"{entry.get('id')}: final kernel config is missing; run verification before module packaging"
+            )
+        if entry.get("status") != "verified":
+            raise IntegrationError(
+                f"{entry.get('id')}: integration verification failed or is incomplete"
+            )
+        if any(str(value) == "m" for value in final_config.values()):
+            selected_modules.append(entry)
     if not selected_modules:
-        print("integration modules: no selected loadable-module integrations")
+        print("integration modules: no integrations with final CONFIG_*=m")
         return
     installed, _deps = load_installed_modules(root)
     owners: dict[str, list[str]] = {}
@@ -795,7 +781,7 @@ def package_modules(
         owned.sort()
         if not owned:
             raise IntegrationError(
-                f"{entry_id}: built_in=false but no modules were found"
+                f"{entry_id}: final kernel config contains module symbols but no owned modules were found"
             )
         entry_kernel_root = root / str(entry.get("kernel_root", ""))
         for rel in owned:
@@ -862,8 +848,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     f"{v.name} ({v.id})" for v in integration.variants
                 ) or "none"
                 print(
-                    f"{integration.id}: {integration.name}; "
-                    f"built_in={str(integration.built_in).lower()}; variants: {variants}"
+                    f"{integration.id}: {integration.name}; variants: {variants}"
                 )
             return 0
         if args.command == "apply":

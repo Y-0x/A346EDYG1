@@ -16,8 +16,6 @@ default_variant = "stable"
 
 kernel_root = "src/kernel-6.6"
 required_paths = ["drivers"]
-built_in = true
-
 commands = [
     "curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s dev"
 ]
@@ -54,20 +52,19 @@ Fields:
 | `default_variant` | Variant selected when enabled. Defaults to the first variant. |
 | `kernel_root` | Repository-relative directory where commands execute. |
 | `required_paths` | Paths under `kernel_root` that must exist before commands run. |
-| `built_in` | `true` for kernel image integration, `false` for loadable modules. Defaults to `true`. |
 | `commands` | Ordered shell commands. |
 | `config` | Map of `CONFIG_*` symbols to values. |
 | `module_paths` | Optional source directories owned by a loadable-module integration. |
 | `variants` | Optional variant overrides. |
 
 Variant fields are `id`, `name`, `description`, `commands`, `config`,
-`built_in`, and `module_paths`. Inheritance rules are explicit:
+and `module_paths`. Inheritance rules are explicit:
 
 - A variant inherits unspecified fields from the integration.
 - If a variant defines `commands`, it replaces the inherited command list.
 - If a variant defines `config`, it is merged over the inherited config, with
   variant values taking precedence.
-- `built_in` and `module_paths` are scalar/list overrides when present.
+- `module_paths` is a list override when present.
 - Duplicate variant ids or names and invalid `default_variant` values are
   rejected.
 
@@ -107,7 +104,20 @@ existing Kleaf `DEFCONFIG_OVERLAYS` mechanism. The final `.config` is verified
 after the build. A selected integration whose symbols do not resolve to the
 requested values fails the build.
 
-## Built-in and loadable modules
+## Kconfig build mode and loadable modules
+
+There is no separate build-mode flag. The final resolved kernel `.config`
+determines what happens:
+
+- `CONFIG_X = y` means built into the kernel image.
+- `CONFIG_X = m` means a loadable kernel module.
+- `CONFIG_X = n` means disabled.
+
+The declared integration and variant `config` tables are merged first. After
+the kernel build, verification compares every requested symbol with the final
+kernel `.config`. If a symbol resolves to a different value, the build fails and
+reports the change. A separate module archive is created only for integrations
+whose final resolved `.config` contains at least one `m` value.
 
 The kernel module build uses Kleaf `make modules_install` into a staging
 archive. That archive contains `lib/modules/<release>/modules.order`,
@@ -116,22 +126,28 @@ in-tree modules during artifact collection, so all workflows pass
 `--allow_undeclared_modules`. The staging archive still contains every
 installed module, including undeclared ones.
 
-For `built_in = false`, the engine snapshots `kernel_root` before and after the
-commands. Newly created top-level directories become the integration's owned
-module roots; commands may also provide explicit `module_paths` when they
-modify an existing directory. Newly created or changed `.ko` files are tracked
-as prebuilt module outputs.
+The engine snapshots `kernel_root` before and after each selected integration's
+commands. Newly created top-level directories become module ownership roots;
+commands may also provide explicit `module_paths` when they modify existing
+directories. Newly created or changed `.ko` files are tracked as prebuilt
+outputs. Ownership data is retained only when the final `.config` contains an
+`m` symbol for that integration.
 
 The generic `package-modules` step:
 
-1. Reads `modules.order` and cross-checks `modules.dep` if present from the
+1. Requires verified final kernel config values for every selected integration.
+2. Selects integrations whose final `.config` contains at least one `m` value.
+3. Skips integrations whose final symbols are all `y` or `n`; no archive is
+   created for them.
+4. Reads `modules.order` and cross-checks `modules.dep` if present from the
    kernel staging archive.
-2. Maps each installed module path to an integration using the owned source
-   roots, not module filenames.
-3. Fails on ambiguous ownership or missing modules.
-4. Copies owned modules into the complete kernel modules distribution.
-5. Creates `artifacts/integrations/modules/<id>.tar.gz` and verifies its members.
-6. Optionally copies modules into the flat module output directory.
+5. Maps installed module paths to integrations using ownership roots, never
+   module filenames.
+6. Fails on ambiguous ownership, unverified integration status, or a final `m`
+   symbol with no owned modules.
+7. Copies owned modules into the complete kernel modules distribution.
+8. Creates `artifacts/integrations/modules/<id>.tar.gz` and verifies its members.
+9. Optionally copies modules into the flat module output directory.
 
 The full kernel modules distribution remains complete. Integration-specific
 archives are uploaded as the `integration-modules` artifact and included in
