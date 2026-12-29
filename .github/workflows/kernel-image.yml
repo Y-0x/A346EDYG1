@@ -9,6 +9,15 @@ on:
         required: false
         type: boolean
         default: true
+      config_kernelsu:
+        description: "Select KernelSU integration variant"
+        required: false
+        type: choice
+        default: "Disabled"
+        options:
+          - "Disabled"
+          - "Stable"
+          - "Dev"
       config_kernelsu_next:
         description: "Select KernelSU Next integration variant"
         required: false

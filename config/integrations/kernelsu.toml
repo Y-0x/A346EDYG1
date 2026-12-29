@@ -1,0 +1,37 @@
+id = "kernelsu"
+name = "KernelSU"
+description = "Kernel-based root solution for Android"
+
+enabled_by_default = false
+default_variant = "stable"
+
+kernel_root = "src/kernel-6.6"
+required_paths = ["drivers"]
+
+commands = [
+    "curl -fLSs https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh | bash -"
+]
+
+config = { CONFIG_KSU = "y" }
+
+[[variants]]
+id = "stable"
+name = "Stable"
+description = "Latest tagged KernelSU release"
+
+commands = [
+    "curl -fLSs https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh | bash -"
+]
+
+config = { CONFIG_KSU = "y" }
+
+[[variants]]
+id = "dev"
+name = "Dev"
+description = "Latest KernelSU development branch"
+
+commands = [
+    "curl -fLSs https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh | bash -s main"
+]
+
+config = { CONFIG_KSU = "y" }
