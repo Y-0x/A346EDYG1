@@ -55,7 +55,7 @@ jobs:
             "$stage/kernel-modules" "$stage/device-modules" "$stage/vendor-modules" \
             artifacts/assets artifacts/stage-symvers
 
-          cp "$dist_kernel/Image" "$dist_kernel/Image.gz" "$dist_kernel/Image.lz4" \
+          cp "$dist_kernel/Image" \
             "$dist_kernel/System.map" "$dist_kernel/modules.builtin" \
             "$dist_kernel/modules.builtin.modinfo" "$dist_kernel/vmlinux" \
             "$dist_kernel/vmlinux.symvers" "$stage/kernel/"
@@ -82,7 +82,7 @@ jobs:
             fi
           done
 
-          tar -czf artifacts/assets/kernel-image.tar.gz -C "$stage/kernel" Image Image.gz Image.lz4
+          tar -czf artifacts/assets/kernel-image.tar.gz -C "$stage/kernel" Image
           tar -czf artifacts/assets/vmlinux.tar.gz -C "$stage/kernel" vmlinux
           tar -czf artifacts/assets/system-map.tar.gz -C "$stage/kernel" System.map
           cp "$stage/out-of-tree/Module.symvers" "$stage/kernel/vmlinux.symvers" artifacts/stage-symvers/
@@ -115,7 +115,7 @@ jobs:
 
           ## Downloads
 
-          - kernel-image.tar.gz - Image, Image.gz, Image.lz4
+          - kernel-image.tar.gz - Image
           - vmlinux.tar.gz - vmlinux
           - system-map.tar.gz - System.map
           - symvers.tar.gz - Module.symvers, vmlinux.symvers
@@ -128,7 +128,7 @@ jobs:
 
           ## Contents
 
-          - Kernel image: Image, Image.gz, Image.lz4
+          - Kernel image: Image
           - Kernel outputs: System.map, Module.symvers, modules.builtin, modules.builtin.modinfo, vmlinux, vmlinux.symvers
           - Headers: kernel-headers.tar.gz, kernel-uapi-headers.tar.gz
           - Kernel modules: $kc
