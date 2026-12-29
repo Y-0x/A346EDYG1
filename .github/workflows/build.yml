@@ -92,10 +92,10 @@ jobs:
       - name: Verify kernel config
         uses: ./.github/actions/kernel-config
 
-      - name: Upload kernel config
+      - name: Upload report
         uses: actions/upload-artifact@v7
         with:
-          name: kernel-config
+          name: report
           path: artifacts/config/report.json
 
       - name: Package
@@ -198,10 +198,10 @@ jobs:
           - Total modules: $total
           EOF
 
-      - name: Upload integration metadata
+      - name: Upload integration
         uses: actions/upload-artifact@v7
         with:
-          name: integrations
+          name: integration
           path: artifacts/integrations/metadata.json
 
       - name: Upload integration modules

@@ -82,37 +82,49 @@ jobs:
       - name: Verify kernel config
         uses: ./.github/actions/kernel-config
 
-      - name: Upload kernel config
+      - name: Upload report
         uses: actions/upload-artifact@v7
         with:
-          name: kernel-config
+          name: report
           path: artifacts/config/report.json
 
-      - name: Upload integration metadata
+      - name: Upload integration
         uses: actions/upload-artifact@v7
         with:
-          name: integrations
+          name: integration
           path: artifacts/integrations/metadata.json
 
       - name: Package
         run: |
           set -euo pipefail
           dir=src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user
+          config=$(find src/kernel/bazel-bin/kernel_device_modules-6.6 \
+            -path '*_kernel_aarch64.user_config/out_dir/.config' -print -quit)
+          if [ -z "$config" ]; then
+            echo "resolved kernel .config not found" >&2
+            exit 1
+          fi
           mkdir -p artifacts
-          tar -czf artifacts/kernel-image.tar.gz -C "$dir" Image.gz Image.lz4
-          tar -czf artifacts/dist.tar.gz -C "$dir" Image.gz Image.lz4
+          cp "$dir/Image.gz" "$dir/Image.lz4" artifacts/
+          gzip -nc "$config" > artifacts/config.gz
 
-      - name: Upload
+      - name: Upload Image.gz
         uses: actions/upload-artifact@v7
         with:
-          name: kernel-image
-          path: artifacts/kernel-image.tar.gz
+          name: Image.gz
+          path: artifacts/Image.gz
 
-      - name: Upload dist
+      - name: Upload Image.lz4
         uses: actions/upload-artifact@v7
         with:
-          name: dist
-          path: artifacts/dist.tar.gz
+          name: Image.lz4
+          path: artifacts/Image.lz4
+
+      - name: Upload config.gz
+        uses: actions/upload-artifact@v7
+        with:
+          name: config.gz
+          path: artifacts/config.gz
 
       - name: Upload module distributions
         if: hashFiles('artifacts/patch/kernel-module-dist/*.tar.gz') != ''
