@@ -13,3 +13,7 @@ __pycache__/
 *.tmp
 .tools/
 backup/
+
+# Patch stage output
+artifacts/
+.patch-state.json

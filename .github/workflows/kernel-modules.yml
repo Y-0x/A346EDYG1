@@ -7,6 +7,14 @@ on:
         description: Release tag
         required: false
         default: ''
+      patches:
+        description: "Patches to apply: all, none, or comma-separated names"
+        required: false
+        default: none
+      release_patches:
+        description: "Eligible patches to include in release: all, none, or comma-separated names"
+        required: false
+        default: none
 
 permissions:
   contents: write
@@ -19,6 +27,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/kleaf-setup
+
+      - name: Patches
+        uses: ./.github/actions/patch-manage
+        with:
+          command: apply
+          patches: ${{ inputs.patches }}
 
       - name: Build
         working-directory: src/kernel
@@ -59,6 +73,20 @@ jobs:
           name: dist
           path: artifacts/dist.tar.gz
 
+      - name: Upload module distributions
+        if: hashFiles('artifacts/patch/kernel-module-dist/*.tar.gz') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: kernel-module-dist
+          path: artifacts/patch/kernel-module-dist/*.tar.gz
+
+      - name: Patch release metadata
+        if: inputs.release_tag != ''
+        uses: ./.github/actions/patch-manage
+        with:
+          command: release
+          release_patches: ${{ inputs.release_patches }}
+
       - name: Release
         if: inputs.release_tag != ''
         env:
@@ -67,7 +95,19 @@ jobs:
         run: |
           set -euo pipefail
           tag="${{ inputs.release_tag }}"
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --title "$tag" --notes "A346EDYG1 kernel build"
+          notes=release-notes.md
+          printf 'A346EDYG1 kernel build\n' > "$notes"
+          if [ -f artifacts/patch/release-notes.md ]; then
+            printf '\n' >> "$notes"
+            cat artifacts/patch/release-notes.md >> "$notes"
           fi
-          gh release upload "$tag" artifacts/modules/*.ko artifacts/dist.tar.gz --clobber
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --notes-file "$notes"
+          else
+            gh release create "$tag" --title "$tag" --notes-file "$notes"
+          fi
+          gh release upload "$tag" artifacts/modules/*.ko artifacts/dist.tar.gz \
+            artifacts/patch/release.json --clobber
+          if compgen -G "artifacts/patch/release-assets/*.tar.gz" >/dev/null; then
+            gh release upload "$tag" artifacts/patch/release-assets/*.tar.gz --clobber
+          fi

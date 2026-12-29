@@ -1,0 +1,43 @@
+name: Patch manager
+description: Discover, apply and release kernel patches
+
+inputs:
+  command:
+    description: "apply, release or list"
+    required: false
+    default: apply
+  patches:
+    description: "Patches to apply: all, none, or comma-separated names"
+    required: false
+    default: none
+  release_patches:
+    description: "Eligible patches to include in a release: all, none, or comma-separated names"
+    required: false
+    default: none
+  artifact_dir:
+    description: Patch artifact directory
+    required: false
+    default: artifacts/patch
+  state:
+    description: Patch state file
+    required: false
+    default: .patch-state.json
+
+runs:
+  using: composite
+  steps:
+    - name: Run patch manager
+      shell: bash
+      run: |
+        set -euo pipefail
+        root="${GITHUB_WORKSPACE:-$PWD}"
+        args=("${{ inputs.command }}" --root "$root" \
+          --artifact-dir "${{ inputs.artifact_dir }}" \
+          --state "${{ inputs.state }}")
+        if [ -n "${{ inputs.patches }}" ]; then
+          args+=(--patches "${{ inputs.patches }}")
+        fi
+        if [ -n "${{ inputs.release_patches }}" ]; then
+          args+=(--release-patches "${{ inputs.release_patches }}")
+        fi
+        python3 .github/scripts/patch_manager.py "${args[@]}"

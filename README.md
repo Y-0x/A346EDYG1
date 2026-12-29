@@ -40,6 +40,10 @@ Run every stage in order with one command:
 
 You’ll need Clang, `ld.lld`, `make`, Python 3.10 or later, and 20 GB of free disk space.
 
+## Kernel patches
+
+Add a `.patch` file under `patch/` and a matching `.conf` file under `conf/`. The workflows discover them and expose patch selection inputs. Read [`docs/patches.md`](docs/patches.md).
+
 ## License terms
 
 Samsung’s source under `src/` uses the GNU General Public License v2.0 (GPL-2.0). `build.py` and files outside `src/` use GPL-3.0; see [`LICENSE`](LICENSE).
