@@ -1,0 +1,21 @@
+name: Integrations
+description: Apply declarative external integrations to the build workspace
+
+inputs:
+  config_inputs:
+    description: Workflow dispatch inputs as JSON
+    required: false
+    default: '{}'
+
+runs:
+  using: composite
+  steps:
+    - name: Apply integrations
+      shell: bash
+      env:
+        CONFIG_INPUTS: ${{ inputs.config_inputs }}
+      run: |
+        set -euo pipefail
+        root="${GITHUB_WORKSPACE:-$PWD}"
+        python3 "$root/.github/scripts/integration_framework.py" integrate \
+          --root "$root" --inputs-json "$CONFIG_INPUTS"

@@ -1,0 +1,58 @@
+name: Sync config workflow inputs
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'config/*.config'
+      - 'config/integrations/*.toml'
+      - '.github/scripts/sync_workflow_inputs.py'
+      - '.github/scripts/integration_framework.py'
+      - '.github/scripts/kernel_config.py'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-config-inputs
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Sync generated workflow inputs
+        run: python3 .github/scripts/sync_workflow_inputs.py sync --root .
+
+      - name: Commit and push synchronized inputs
+        run: |
+          set -euo pipefail
+          if git diff --quiet; then
+            echo "workflow inputs already synchronized"
+            exit 0
+          fi
+          changed=$(git diff --name-only)
+          if printf '%s\n' "$changed" | grep -vE '^\.github/workflows/[^/]+\.yml$'; then
+            echo "unexpected file changes outside workflow YAML" >&2
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/workflows/*.yml
+          git commit -m "ci: sync workflow config inputs"
+          for attempt in 1 2 3; do
+            if git push; then
+              exit 0
+            fi
+            git pull --rebase origin "${GITHUB_REF_NAME:-master}"
+            python3 .github/scripts/sync_workflow_inputs.py sync --root .
+            if git diff --quiet; then
+              exit 0
+            fi
+            git add .github/workflows/*.yml
+            git commit -m "ci: sync workflow config inputs"
+          done
+          echo "failed to push synchronized workflow inputs" >&2
+          exit 1

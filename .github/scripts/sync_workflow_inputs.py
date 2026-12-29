@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Public generated workflow_dispatch controls for config/*.config profiles."""
+"""Generate workflow_dispatch controls for config profiles and integrations."""
 from __future__ import annotations
 
 import argparse
 import re
+import sys
 from pathlib import Path
 from typing import Sequence
 
+import integration_framework as ifw
 import kernel_config
 
 BEGIN = "# BEGIN generated config profile inputs"
@@ -18,19 +20,58 @@ def title_for(path: Path) -> str:
     return stem.title() if stem else path.name
 
 
-def build_block(profiles: Sequence[Path]) -> str:
+def quote(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def build_block(
+    profiles: Sequence[Path], integrations: Sequence[object] = ()
+) -> str:
     lines = [f"      {BEGIN}"]
     for profile in profiles:
         identifier = kernel_config.input_id_for(profile)
         description = f"Enable {title_for(profile)} configuration ({profile.name})"
-        description = description.replace('"', '\\"')
         lines += [
             f"      {identifier}:",
-            f'        description: "{description}"',
+            f'        description: "{quote(description)}"',
             "        required: false",
             "        type: boolean",
             "        default: true",
         ]
+    for integration in integrations:
+        identifier = ifw.integration_input_id(integration.id)
+        name = quote(integration.name)
+        variants = getattr(integration, "variants", ())
+        if variants:
+            default_variant = next(
+                (v for v in variants if v.id == integration.default_variant),
+                variants[0],
+            )
+            default_label = (
+                default_variant.name
+                if integration.enabled_by_default
+                else "Disabled"
+            )
+            options = ["Disabled", *[v.name for v in variants]]
+            lines += [
+                f"      {identifier}:",
+                f'        description: "Select {name} integration variant"',
+                "        required: false",
+                "        type: choice",
+                f'        default: "{quote(default_label)}"',
+                "        options:",
+            ]
+            for option in options:
+                lines.append(f'          - "{quote(option)}"')
+        else:
+            default = "true" if integration.enabled_by_default else "false"
+            lines += [
+                f"      {identifier}:",
+                f'        description: "Enable {name} integration"',
+                "        required: false",
+                "        type: boolean",
+                f"        default: {default}",
+            ]
     lines.append(f"      {END}")
     return "\n".join(lines)
 
@@ -55,10 +96,17 @@ def update_workflow_text(text: str, block: str) -> str:
 
 def sync(root: Path) -> list[Path]:
     profiles = kernel_config.discover_profiles(root)
-    block = build_block(profiles)
+    integrations = ifw.discover_integrations(root)
+    ifw.validate_unique_input_ids(
+        [kernel_config.input_id_for(profile) for profile in profiles],
+        integrations,
+    )
+    block = build_block(profiles, integrations)
     updated: list[Path] = []
     for workflow in sorted((root / ".github" / "workflows").glob("*.yml")):
         text = workflow.read_text(encoding="utf-8")
+        if "workflow_dispatch:" not in text:
+            continue
         new_text = update_workflow_text(text, block)
         if new_text != text:
             workflow.write_text(new_text, encoding="utf-8")
@@ -72,7 +120,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--root", default=".")
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
-    updated = sync(root)
+    try:
+        updated = sync(root)
+    except ifw.IntegrationError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     for path in updated:
         print(f"updated {path.relative_to(root)}")
     if not updated:

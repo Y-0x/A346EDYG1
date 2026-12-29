@@ -9,6 +9,15 @@ on:
         required: false
         type: boolean
         default: true
+      config_kernelsu_next:
+        description: "Select KernelSU Next integration variant"
+        required: false
+        type: choice
+        default: "Stable"
+        options:
+          - "Disabled"
+          - "Stable"
+          - "Dev"
       # END generated config profile inputs
       patches:
         description: "Patches to apply: all, none, or comma-separated names"
@@ -25,6 +34,12 @@ jobs:
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v7
+
+      - name: Integrations
+        uses: ./.github/actions/integrations
+        with:
+          config_inputs: ${{ toJSON(inputs) }}
+
       - uses: ./.github/actions/kleaf-setup
         with:
           config_inputs: ${{ toJSON(inputs) }}
@@ -64,6 +79,12 @@ jobs:
         with:
           name: kernel-config
           path: artifacts/config/report.json
+
+      - name: Upload integration metadata
+        uses: actions/upload-artifact@v7
+        with:
+          name: integrations
+          path: artifacts/integrations/metadata.json
 
       - name: Package
         run: |

@@ -9,6 +9,15 @@ on:
         required: false
         type: boolean
         default: true
+      config_kernelsu_next:
+        description: "Select KernelSU Next integration variant"
+        required: false
+        type: choice
+        default: "Stable"
+        options:
+          - "Disabled"
+          - "Stable"
+          - "Dev"
       # END generated config profile inputs
       tag:
         description: Release tag
@@ -32,6 +41,12 @@ jobs:
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v7
+
+      - name: Integrations
+        uses: ./.github/actions/integrations
+        with:
+          config_inputs: ${{ toJSON(inputs) }}
+
       - uses: ./.github/actions/kleaf-setup
         with:
           config_inputs: ${{ toJSON(inputs) }}
@@ -72,6 +87,12 @@ jobs:
         with:
           name: kernel-config
           path: artifacts/config/report.json
+
+      - name: Upload integration metadata
+        uses: actions/upload-artifact@v7
+        with:
+          name: integrations
+          path: artifacts/integrations/metadata.json
 
       - name: Package
         env:
@@ -197,13 +218,17 @@ jobs:
             printf "\n" >> release-notes.md
             cat artifacts/config/release-notes.md >> release-notes.md
           fi
+          if [ -f artifacts/integrations/release-notes.md ]; then
+            printf "\n" >> release-notes.md
+            cat artifacts/integrations/release-notes.md >> release-notes.md
+          fi
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release edit "$tag" --title "$title" --notes-file release-notes.md
           else
             gh release create "$tag" --title "$title" --notes-file release-notes.md
           fi
           gh release upload "$tag" artifacts/dist.tar.gz artifacts/assets/*.tar.gz \
-            artifacts/patch/release.json artifacts/config/report.json --clobber
+            artifacts/patch/release.json artifacts/config/report.json artifacts/integrations/metadata.json --clobber
           if compgen -G "artifacts/patch/release-assets/*.tar.gz" >/dev/null; then
             gh release upload "$tag" artifacts/patch/release-assets/*.tar.gz --clobber
           fi

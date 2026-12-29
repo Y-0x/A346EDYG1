@@ -11,6 +11,8 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
+import integration_framework as ifw
+
 CONFIG_DIR = Path("config")
 KERNEL_CONFIGS = Path("src/kernel/kernel_device_modules-6.6/kernel/configs")
 SYM_VALUE = re.compile(r"^(CONFIG_[A-Za-z0-9_]+)=(.+)$")
@@ -102,6 +104,19 @@ def cleanup_overlays(kernel_configs: Path) -> None:
         path.unlink(missing_ok=True)
     for path in kernel_configs.glob("custom.config"):
         path.unlink(missing_ok=True)
+    for path in kernel_configs.glob("integration-*.config"):
+        path.unlink(missing_ok=True)
+
+
+def render_symbols(symbols: dict[str, object]) -> str:
+    lines = []
+    for symbol in sorted(symbols):
+        value = str(symbols[symbol])
+        if value == "n":
+            lines.append(f"# {symbol} is not set")
+        else:
+            lines.append(f"{symbol}={value}")
+    return "\n".join(lines) + ("\n" if lines else "")
 
 
 def prepare(root: Path, artifact_dir: Path, input_flags: str | None = None) -> None:
@@ -111,6 +126,11 @@ def prepare(root: Path, artifact_dir: Path, input_flags: str | None = None) -> N
     request_path = artifact_dir / "request.json"
     flags = parse_input_flags(input_flags)
     profiles = discover_profiles(root)
+    integrations = ifw.discover_integrations(root)
+    ifw.validate_unique_input_ids(
+        [input_id_for(profile) for profile in profiles], integrations
+    )
+    selected_integrations = ifw.resolve_selected_integrations(integrations, flags)
     kernel_configs = root / KERNEL_CONFIGS
     cleanup_overlays(kernel_configs)
     seen_ids: set[str] = set()
@@ -136,6 +156,30 @@ def prepare(root: Path, artifact_dir: Path, input_flags: str | None = None) -> N
                 "sha256": digest,
                 "requested": requested,
                 "overlay": overlay_name,
+            }
+        )
+        overlay_names.append(overlay_name)
+    for integration, variant in selected_integrations:
+        config = variant.config if variant else integration.base
+        kernel_config = config.get("kernel_config", {})
+        symbols = kernel_config.get("symbols", {}) if isinstance(kernel_config, dict) else {}
+        if not symbols:
+            continue
+        overlay_name = ifw.integration_overlay_name(integration.id)
+        target = kernel_configs / overlay_name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(render_symbols(symbols), encoding="utf-8")
+        digest = hashlib.sha256(integration.file.read_bytes()).hexdigest()
+        selected.append(
+            {
+                "name": f"integration:{integration.id}:{variant.id if variant else 'default'}",
+                "source": str(integration.file.relative_to(root)),
+                "sha256": digest,
+                "requested": symbols,
+                "overlay": overlay_name,
+                "integration_id": integration.id,
+                "variant_id": variant.id if variant else None,
+                "variant_name": variant.name if variant else None,
             }
         )
         overlay_names.append(overlay_name)
@@ -332,11 +376,16 @@ def verify(root: Path, artifact_dir: Path, config_path: Path | None = None) -> i
             lines.append("")
     markdown_path.write_text("\n".join(lines), encoding="utf-8")
     notes_path.write_text("\n".join(notes) + "\n", encoding="utf-8")
+    failed_integrations = ifw.update_after_verify(root, report)
     print(
         f"custom kernel config: {total['applied']} applied, "
         f"{total['changed']} changed, {total['unknown']} unknown "
         f"across {len(profiles)} profile(s)"
     )
+    if failed_integrations:
+        raise ConfigError(
+            "integration verification failed: " + "; ".join(failed_integrations)
+        )
     return 0
 
 
@@ -372,7 +421,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 config_path = root / config_path
             verify(root, artifact_dir, config_path)
         return 0
-    except ConfigError as exc:
+    except (ConfigError, ifw.IntegrationError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

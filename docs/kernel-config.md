@@ -36,19 +36,14 @@ keys that match discovered profiles.
 ### GitHub Actions limitation
 
 GitHub Actions does not generate `workflow_dispatch` inputs from repository
-files at run time. The input fields are static YAML. This repository keeps the
-discovery automatic by generating the input block in every workflow from
-`config/*.config`:
+files at run time. The input fields are static YAML. The `Sync config workflow
+inputs` workflow runs automatically when `config/*.config`,
+`config/integrations/*.toml` or the sync script changes. It regenerates the
+input block in all dispatch workflows and commits changed workflow files only.
 
-```bash
-python3 .github/scripts/sync_workflow_inputs.py sync --root .
-```
-
-Run this command after adding, renaming or removing a profile, then commit the
-workflow changes. The generated section is marked `BEGIN generated config
-profile inputs` and `END generated config profile inputs`. The control IDs,
-descriptions and defaults are produced by the script; they are not written by
-hand.
+The generated section is marked `BEGIN generated config profile inputs` and
+`END generated config profile inputs`. Manually authored inputs outside the
+block are preserved. New controls appear on the next Run workflow screen.
 
 ## How it integrates
 
@@ -95,7 +90,6 @@ The verification step fails if no resolved config is available.
 ## Local checks
 
 ```bash
-python3 .github/scripts/sync_workflow_inputs.py sync --root .
 python3 .github/scripts/kernel_config.py prepare --root .
 python3 .github/scripts/kernel_config.py verify --root . --config path/to/.config
 ```
