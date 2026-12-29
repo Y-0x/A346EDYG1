@@ -45,7 +45,8 @@ root. A module patch that produces no `.ko` file fails the build.
 
 ## Selection
 
-The workflows accept `patches` and `release_patches` inputs:
+All workflows accept the `patches` input. The `build.yml` release workflow also
+accepts `release_patches`:
 
 - `none`
 - `all`
