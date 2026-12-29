@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
-"""Generic declarative integration and variant framework.
-
-Integration definitions are TOML files under config/integrations/.
-The framework validates and executes those definitions without
-feature-specific logic.
-"""
+"""Generic declarative command-based integration framework."""
 from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,21 +21,7 @@ INTEGRATION_DIR = Path("config/integrations")
 SAFE_ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 SYMBOL_RE = re.compile(r"^CONFIG_[A-Za-z0-9_]+$")
 SAFE_NAME = re.compile(r"[^A-Za-z0-9]+")
-
-MERGED_TABLES = ("source", "kernel_config", "validation", "metadata", "release", "options")
-VARIANT_KEYS = {
-    "source",
-    "kernel_config",
-    "operations",
-    "required_paths",
-    "dependencies",
-    "validation",
-    "metadata",
-    "options",
-    "release",
-}
 TOP_KEYS = {
-    "schema",
     "id",
     "name",
     "description",
@@ -46,15 +29,20 @@ TOP_KEYS = {
     "default_variant",
     "kernel_root",
     "required_paths",
-    "dependencies",
-    "metadata",
-    "options",
-    "release",
-    "source",
-    "kernel_config",
-    "operations",
-    "validation",
+    "built_in",
+    "commands",
+    "config",
+    "module_paths",
     "variants",
+}
+VARIANT_KEYS = {
+    "id",
+    "name",
+    "description",
+    "commands",
+    "config",
+    "built_in",
+    "module_paths",
 }
 
 
@@ -67,7 +55,10 @@ class Variant:
     id: str
     name: str
     description: str
-    config: dict[str, object]
+    commands: tuple[str, ...]
+    config: dict[str, str]
+    built_in: bool
+    module_paths: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -77,8 +68,13 @@ class Integration:
     description: str
     enabled_by_default: bool
     default_variant: str | None
+    kernel_root: str
+    required_paths: tuple[str, ...]
+    built_in: bool
+    commands: tuple[str, ...]
+    config: dict[str, str]
+    module_paths: tuple[str, ...]
     variants: tuple[Variant, ...]
-    base: dict[str, object]
     file: Path
 
     def variant(self, variant_id: str | None) -> Variant | None:
@@ -87,9 +83,7 @@ class Integration:
         for variant in self.variants:
             if variant.id == variant_id:
                 return variant
-        raise IntegrationError(
-            f"{self.id}: unknown variant {variant_id}"
-        )
+        raise IntegrationError(f"{self.id}: unknown variant {variant_id}")
 
 
 def expect_str(value: object, where: str) -> str:
@@ -116,21 +110,6 @@ def expect_table(value: object, where: str) -> dict[str, object]:
     return value
 
 
-def json_value(value: object, where: str) -> object:
-    if isinstance(value, (str, int, float, bool)) or value is None:
-        return value
-    if isinstance(value, list):
-        return [json_value(item, where) for item in value]
-    if isinstance(value, dict):
-        result = {}
-        for key, item in value.items():
-            if not isinstance(key, str):
-                raise IntegrationError(f"{where}: metadata keys must be strings")
-            result[key] = json_value(item, f"{where}.{key}")
-        return result
-    raise IntegrationError(f"{where}: unsupported metadata value type")
-
-
 def safe_rel_path(value: object, where: str) -> str:
     text = expect_str(value, where).replace("\\", "/")
     if text.startswith("/") or "\x00" in text:
@@ -150,153 +129,39 @@ def resolve_under(base: Path, relative: str, where: str) -> Path:
     return target
 
 
-def validate_url(value: object, where: str) -> str:
-    url = expect_str(value, where)
-    if url.startswith("-") or re.search(r"\s", url):
-        raise IntegrationError(f"{where}: invalid source URL")
-    if not re.match(r"^(https?|ssh|git|file)://", url) and not re.match(
-        r"^[^@\s]+@[^:\s]+:.+$", url
-    ):
-        raise IntegrationError(f"{where}: unsupported source URL scheme")
-    return url
-
-
-def validate_source(source: object, where: str) -> None:
-    table = expect_table(source, where)
-    method = expect_str(table.get("method"), f"{where}.method")
-    if method != "git":
-        raise IntegrationError(f"{where}.method: unsupported method {method}")
-    validate_url(table.get("url"), f"{where}.url")
-    safe_rel_path(table.get("destination"), f"{where}.destination")
-    ref_type = expect_str(table.get("ref_type"), f"{where}.ref_type")
-    if ref_type not in {"branch", "tag", "commit", "latest_tag", "default_branch"}:
-        raise IntegrationError(f"{where}.ref_type: unsupported value {ref_type}")
-    if ref_type in {"branch", "tag"}:
-        ref = expect_str(table.get("ref"), f"{where}.ref")
-        if ref.startswith("-"):
-            raise IntegrationError(f"{where}.ref: invalid reference")
-    elif ref_type == "commit":
-        ref = expect_str(table.get("ref"), f"{where}.ref")
-        if not re.match(r"^[0-9a-fA-F]{7,40}$", ref):
-            raise IntegrationError(f"{where}.ref: invalid commit id")
-    elif ref_type == "latest_tag":
-        pattern = expect_str(table.get("tag_regex"), f"{where}.tag_regex")
-        try:
-            compiled = re.compile(pattern)
-        except re.error as exc:
-            raise IntegrationError(f"{where}.tag_regex: {exc}") from exc
-        if compiled.groups < 1:
-            raise IntegrationError(
-                f"{where}.tag_regex: needs at least one capture group"
-            )
-
-
-def validate_symbol_map(symbols: object, where: str) -> None:
-    table = expect_table(symbols, where)
-    for symbol, value in table.items():
-        if not SYMBOL_RE.match(symbol):
-            raise IntegrationError(f"{where}: invalid symbol {symbol}")
-        text = expect_str(value, f"{where}.{symbol}")
-        if "\n" in text or "\r" in text:
-            raise IntegrationError(f"{where}.{symbol}: invalid newline")
-
-
-def validate_operations(operations: object, where: str) -> None:
-    items = expect_list(operations, where)
+def parse_commands(value: object, where: str) -> tuple[str, ...]:
+    items = expect_list(value, where)
+    commands = []
     for index, item in enumerate(items):
-        loc = f"{where}[{index}]"
-        table = expect_table(item, loc)
-        op_type = expect_str(table.get("type"), f"{loc}.type")
-        if op_type == "symlink":
-            if set(table) != {"type", "path", "target"}:
-                raise IntegrationError(
-                    f"{loc}: symlink needs only type, path and target"
-                )
-            safe_rel_path(table.get("path"), f"{loc}.path")
-            safe_rel_path(table.get("target"), f"{loc}.target")
-        elif op_type == "ensure_line":
-            allowed = {"type", "path", "line", "position", "before_last"}
-            extra = set(table) - allowed
-            if extra:
-                raise IntegrationError(f"{loc}: unknown keys {sorted(extra)}")
-            safe_rel_path(table.get("path"), f"{loc}.path")
-            line = expect_str(table.get("line"), f"{loc}.line")
-            if "\n" in line or "\r" in line:
-                raise IntegrationError(f"{loc}.line: must be a single line")
-            position = table.get("position", "end")
-            if position not in {"end", "before_last"}:
-                raise IntegrationError(f"{loc}.position: invalid value")
-            if position == "before_last":
-                marker = expect_str(table.get("before_last"), f"{loc}.before_last")
-                if "\n" in marker or "\r" in marker:
-                    raise IntegrationError(f"{loc}.before_last: must be one line")
-            elif "before_last" in table:
-                raise IntegrationError(
-                    f"{loc}.before_last is only valid with position=before_last"
-                )
-        else:
-            raise IntegrationError(f"{loc}.type: unsupported operation {op_type}")
+        if not isinstance(item, str) or not item.strip():
+            raise IntegrationError(f"{where}[{index}] must be a non-empty string")
+        commands.append(item)
+    return tuple(commands)
 
 
-def validate_validation(validation: object, where: str) -> None:
-    table = expect_table(validation, where)
-    allowed = {"required_paths", "kconfig_files", "kconfig_symbols"}
-    extra = set(table) - allowed
-    if extra:
-        raise IntegrationError(f"{where}: unknown keys {sorted(extra)}")
-    for key in ("required_paths", "kconfig_files"):
-        if key in table:
-            for index, path in enumerate(expect_list(table[key], f"{where}.{key}")):
-                safe_rel_path(path, f"{where}.{key}[{index}]")
-    if "kconfig_symbols" in table:
-        for index, symbol in enumerate(
-            expect_list(table["kconfig_symbols"], f"{where}.kconfig_symbols")
-        ):
-            text = expect_str(symbol, f"{where}.kconfig_symbols[{index}]")
-            if not SYMBOL_RE.match(text):
-                raise IntegrationError(
-                    f"{where}.kconfig_symbols[{index}]: invalid symbol {text}"
-                )
+def parse_config_table(value: object, where: str) -> dict[str, str]:
+    table = expect_table(value, where)
+    config: dict[str, str] = {}
+    for symbol, raw in table.items():
+        if not isinstance(symbol, str) or not SYMBOL_RE.match(symbol):
+            raise IntegrationError(f"{where}: invalid config symbol {symbol!r}")
+        if isinstance(raw, bool) or not isinstance(raw, (str, int)):
+            raise IntegrationError(f"{where}.{symbol}: invalid config value")
+        text = str(raw).strip()
+        if not text or "\n" in text or "\r" in text:
+            raise IntegrationError(f"{where}.{symbol}: invalid config value")
+        config[symbol] = text
+    return config
 
 
-def validate_merged_config(config: dict[str, object], where: str) -> None:
-    validate_source(config.get("source"), f"{where}.source")
-    kernel_config = expect_table(config.get("kernel_config", {}), f"{where}.kernel_config")
-    extra = set(kernel_config) - {"symbols"}
-    if extra:
-        raise IntegrationError(f"{where}.kernel_config: unknown keys {sorted(extra)}")
-    validate_symbol_map(kernel_config.get("symbols", {}), f"{where}.kernel_config.symbols")
-    validate_operations(config.get("operations", []), f"{where}.operations")
-    for index, path in enumerate(expect_list(config.get("required_paths", []), f"{where}.required_paths")):
-        safe_rel_path(path, f"{where}.required_paths[{index}]")
-    deps = expect_list(config.get("dependencies", []), f"{where}.dependencies")
-    for index, dep in enumerate(deps):
-        text = expect_str(dep, f"{where}.dependencies[{index}]")
-        if not SAFE_ID.match(text):
-            raise IntegrationError(f"{where}.dependencies[{index}]: invalid id")
-    metadata = expect_table(config.get("metadata", {}), f"{where}.metadata")
-    json_value(metadata, f"{where}.metadata")
-    options = expect_table(config.get("options", {}), f"{where}.options")
-    json_value(options, f"{where}.options")
-    release = expect_table(config.get("release", {}), f"{where}.release")
-    for key, value in release.items():
-        if key not in {"include_metadata", "include_notes"}:
-            raise IntegrationError(f"{where}.release: unknown key {key}")
-        expect_bool(value, f"{where}.release.{key}")
-    validate_validation(config.get("validation", {}), f"{where}.validation")
+def parse_paths(value: object, where: str) -> tuple[str, ...]:
+    return tuple(
+        safe_rel_path(item, f"{where}[{index}]")
+        for index, item in enumerate(expect_list(value, where))
+    )
 
 
-def merge_config(base: dict[str, object], override: dict[str, object]) -> dict[str, object]:
-    merged = copy.deepcopy(base)
-    for key, value in override.items():
-        if key in MERGED_TABLES and isinstance(merged.get(key), dict) and isinstance(value, dict):
-            merged[key] = merge_config(merged[key], value)
-        else:
-            merged[key] = copy.deepcopy(value)
-    return merged
-
-
-def load_integration_file(root: Path, path: Path) -> Integration:
+def load_integration_file(path: Path) -> Integration:
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as exc:
@@ -304,9 +169,6 @@ def load_integration_file(root: Path, path: Path) -> Integration:
     extra = set(data) - TOP_KEYS
     if extra:
         raise IntegrationError(f"{path}: unknown keys {sorted(extra)}")
-    schema = data.get("schema", 1)
-    if schema != 1:
-        raise IntegrationError(f"{path}: unsupported schema {schema}")
     identifier = expect_str(data.get("id"), f"{path}.id")
     if not SAFE_ID.match(identifier):
         raise IntegrationError(f"{path}.id: invalid integration id")
@@ -316,18 +178,13 @@ def load_integration_file(root: Path, path: Path) -> Integration:
         data.get("enabled_by_default", True), f"{path}.enabled_by_default"
     )
     kernel_root = safe_rel_path(data.get("kernel_root"), f"{path}.kernel_root")
-    base = {
-        "kernel_root": kernel_root,
-        "source": copy.deepcopy(data.get("source", {})),
-        "kernel_config": copy.deepcopy(data.get("kernel_config", {})),
-        "operations": copy.deepcopy(data.get("operations", [])),
-        "required_paths": copy.deepcopy(data.get("required_paths", [])),
-        "dependencies": copy.deepcopy(data.get("dependencies", [])),
-        "metadata": copy.deepcopy(data.get("metadata", {})),
-        "options": copy.deepcopy(data.get("options", {})),
-        "release": copy.deepcopy(data.get("release", {})),
-        "validation": copy.deepcopy(data.get("validation", {})),
-    }
+    required_paths = parse_paths(data.get("required_paths", []), f"{path}.required_paths")
+    built_in = expect_bool(data.get("built_in", True), f"{path}.built_in")
+    commands = parse_commands(data.get("commands", []), f"{path}.commands")
+    config = parse_config_table(data.get("config", {}), f"{path}.config")
+    module_paths = parse_paths(data.get("module_paths", []), f"{path}.module_paths")
+    if built_in and module_paths:
+        raise IntegrationError(f"{path}: module_paths requires built_in = false")
     raw_variants = data.get("variants", [])
     if not isinstance(raw_variants, list):
         raise IntegrationError(f"{path}.variants must be an array")
@@ -337,7 +194,7 @@ def load_integration_file(root: Path, path: Path) -> Integration:
     for index, raw in enumerate(raw_variants):
         loc = f"{path}.variants[{index}]"
         table = expect_table(raw, loc)
-        extra = set(table) - (VARIANT_KEYS | {"id", "name", "description"})
+        extra = set(table) - VARIANT_KEYS
         if extra:
             raise IntegrationError(f"{loc}: unknown keys {sorted(extra)}")
         vid = expect_str(table.get("id"), f"{loc}.id")
@@ -349,10 +206,29 @@ def load_integration_file(root: Path, path: Path) -> Integration:
         if vname.lower() in variant_names:
             raise IntegrationError(f"{loc}.name: duplicate variant name {vname}")
         vdesc = str(table.get("description", "")).strip()
-        variant_overrides = {key: table[key] for key in VARIANT_KEYS if key in table}
-        merged = merge_config(base, variant_overrides)
-        validate_merged_config(merged, loc)
-        variants.append(Variant(vid, vname, vdesc, merged))
+        vcommands = (
+            parse_commands(table["commands"], f"{loc}.commands")
+            if "commands" in table
+            else commands
+        )
+        vconfig = copy.deepcopy(config)
+        if "config" in table:
+            vconfig.update(parse_config_table(table["config"], f"{loc}.config"))
+        vbuilt_in = (
+            expect_bool(table["built_in"], f"{loc}.built_in")
+            if "built_in" in table
+            else built_in
+        )
+        vmodule_paths = (
+            parse_paths(table["module_paths"], f"{loc}.module_paths")
+            if "module_paths" in table
+            else module_paths
+        )
+        if vbuilt_in and vmodule_paths:
+            raise IntegrationError(f"{loc}: module_paths requires built_in = false")
+        variants.append(
+            Variant(vid, vname, vdesc, vcommands, vconfig, vbuilt_in, vmodule_paths)
+        )
         variant_ids.add(vid)
         variant_names.add(vname.lower())
     if variants:
@@ -364,7 +240,6 @@ def load_integration_file(root: Path, path: Path) -> Integration:
     else:
         if "default_variant" in data:
             raise IntegrationError(f"{path}: default_variant requires variants")
-        validate_merged_config(base, str(path))
         default_variant = None
     return Integration(
         id=identifier,
@@ -372,8 +247,13 @@ def load_integration_file(root: Path, path: Path) -> Integration:
         description=description,
         enabled_by_default=enabled_by_default,
         default_variant=default_variant,
+        kernel_root=kernel_root,
+        required_paths=required_paths,
+        built_in=built_in,
+        commands=commands,
+        config=config,
+        module_paths=module_paths,
         variants=tuple(variants),
-        base=base,
         file=path,
     )
 
@@ -385,24 +265,11 @@ def discover_integrations(root: Path) -> list[Integration]:
     integrations: list[Integration] = []
     seen: set[str] = set()
     for path in sorted(directory.glob("*.toml")):
-        integration = load_integration_file(root, path)
+        integration = load_integration_file(path)
         if integration.id in seen:
             raise IntegrationError(f"duplicate integration id: {integration.id}")
         seen.add(integration.id)
         integrations.append(integration)
-    known = {item.id for item in integrations}
-    for integration in integrations:
-        configs = [v.config for v in integration.variants] or [integration.base]
-        for config in configs:
-            for dep in config.get("dependencies", []):
-                if dep == integration.id:
-                    raise IntegrationError(
-                        f"{integration.id}: dependency cannot reference itself"
-                    )
-                if dep not in known:
-                    raise IntegrationError(
-                        f"{integration.id}: unknown dependency {dep}"
-                    )
     return sorted(integrations, key=lambda item: item.id)
 
 
@@ -419,7 +286,9 @@ def integration_overlay_name(integration_id: str) -> str:
     return f"integration-{slug_for(integration_id)}.config"
 
 
-def validate_unique_input_ids(profile_ids: Sequence[str], integrations: Sequence[Integration]) -> None:
+def validate_unique_input_ids(
+    profile_ids: Sequence[str], integrations: Sequence[Integration]
+) -> None:
     seen: set[str] = set()
     for identifier in profile_ids:
         if identifier in seen:
@@ -432,7 +301,7 @@ def validate_unique_input_ids(profile_ids: Sequence[str], integrations: Sequence
         seen.add(identifier)
 
 
-def resolve_integration_selection(
+def resolve_selection(
     integration: Integration, flags: dict[str, object]
 ) -> tuple[bool, Variant | None]:
     identifier = integration_input_id(integration.id)
@@ -470,271 +339,95 @@ def resolve_integration_selection(
     )
 
 
-def resolve_selected_integrations(
+def resolve_selected(
     integrations: Sequence[Integration], flags: dict[str, object]
 ) -> list[tuple[Integration, Variant | None]]:
     selected: list[tuple[Integration, Variant | None]] = []
-    selected_ids: set[str] = set()
     for integration in integrations:
-        is_selected, variant = resolve_integration_selection(integration, flags)
+        is_selected, variant = resolve_selection(integration, flags)
         if is_selected:
             selected.append((integration, variant))
-            selected_ids.add(integration.id)
-    for integration, variant in selected:
-        config = variant.config if variant else integration.base
-        for dep in config.get("dependencies", []):
-            if dep not in selected_ids:
-                raise IntegrationError(
-                    f"{integration.id}: required dependency {dep} is not selected"
-                )
     return selected
 
 
-def run_command(
-    args: Sequence[str], cwd: Path | None = None, cwd_check: bool = True
-) -> str:
-    proc = subprocess.run(
-        list(args), cwd=cwd, text=True, capture_output=True
-    )
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout).strip()
-        raise IntegrationError(f"command failed: {' '.join(args)}: {detail}")
-    return proc.stdout.strip()
-
-
-def git_status_clean(root: Path, relative: str) -> bool:
-    out = run_command(
-        ["git", "status", "--porcelain", "--", relative], cwd=root
-    )
-    return out == ""
-
-
-def parse_version_key(tag: str, pattern: str) -> tuple[int, ...]:
-    compiled = re.compile(pattern)
-    match = compiled.match(tag)
-    if not match:
-        raise IntegrationError(f"tag {tag!r} does not match {pattern!r}")
-    groups = match.groups()
-    if not groups or any(not group or not group.isdigit() for group in groups):
-        raise IntegrationError(
-            f"tag pattern {pattern!r} must capture numeric groups"
+def selected_properties(
+    integration: Integration, variant: Variant | None
+) -> tuple[tuple[str, ...], dict[str, str], bool, tuple[str, ...]]:
+    if variant is None:
+        return (
+            integration.commands,
+            copy.deepcopy(integration.config),
+            integration.built_in,
+            integration.module_paths,
         )
-    return tuple(int(group) for group in groups)
-
-
-def resolve_source_reference(source: dict[str, object]) -> tuple[str, str]:
-    ref_type = str(source["ref_type"])
-    url = str(source["url"])
-    if ref_type in {"branch", "tag"}:
-        return ref_type, str(source["ref"])
-    if ref_type == "commit":
-        return ref_type, str(source["ref"])
-    if ref_type == "latest_tag":
-        pattern = str(source["tag_regex"])
-        output = run_command(["git", "ls-remote", "--tags", "--refs", url])
-        candidates: list[tuple[tuple[int, ...], str]] = []
-        for line in output.splitlines():
-            parts = line.split()
-            if len(parts) != 2 or not parts[1].startswith("refs/tags/"):
-                continue
-            tag = parts[1][len("refs/tags/"):]
-            try:
-                key = parse_version_key(tag, pattern)
-            except IntegrationError:
-                continue
-            candidates.append((key, tag))
-        if not candidates:
-            raise IntegrationError(
-                f"no tag matching {pattern!r} in {url}"
-            )
-        candidates.sort()
-        return ref_type, candidates[-1][1]
-    if ref_type == "default_branch":
-        output = run_command(["git", "ls-remote", "--symref", url, "HEAD"])
-        for line in output.splitlines():
-            match = re.match(r"^ref: refs/heads/(\S+)\s+HEAD$", line)
-            if match:
-                return ref_type, match.group(1)
-        raise IntegrationError(f"cannot resolve default branch for {url}")
-    raise IntegrationError(f"unsupported ref_type {ref_type}")
-
-
-def clone_source(
-    destination: Path,
-    source: dict[str, object],
-    resolved_ref: str,
-) -> str:
-    url = str(source["url"])
-    ref_type = str(source["ref_type"])
-    if destination.exists() or destination.is_symlink():
-        raise IntegrationError(f"source destination already exists: {destination}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        if ref_type == "commit":
-            run_command(["git", "clone", "--no-checkout", url, str(destination)])
-            run_command(
-                ["git", "checkout", "--detach", resolved_ref], cwd=destination
-            )
-        else:
-            run_command(
-                [
-                    "git",
-                    "clone",
-                    "--depth",
-                    "1",
-                    "--branch",
-                    resolved_ref,
-                    url,
-                    str(destination),
-                ]
-            )
-        actual = run_command(["git", "rev-parse", "HEAD"], cwd=destination)
-    except Exception:
-        if destination.exists():
-            shutil.rmtree(destination)
-        raise
-    if ref_type == "commit":
-        wanted = resolved_ref.lower()
-        if not actual.lower().startswith(wanted):
-            raise IntegrationError(
-                f"commit mismatch: requested {resolved_ref}, got {actual}"
-            )
-    return actual
-def validate_preconditions(kernel_root: Path, config: dict[str, object]) -> None:
-    for index, rel in enumerate(config.get("required_paths", [])):
-        path = resolve_under(
-            kernel_root, str(rel), f"required_paths[{index}]"
-        )
-        if not path.exists():
-            raise IntegrationError(f"required path missing: {rel}")
-    source = expect_table(config.get("source"), "source")
-    destination = resolve_under(
-        kernel_root, str(source.get("destination")), "source.destination"
+    return (
+        variant.commands,
+        copy.deepcopy(variant.config),
+        variant.built_in,
+        variant.module_paths,
     )
-    if destination.exists() or destination.is_symlink():
-        raise IntegrationError(f"source destination already exists: {destination}")
-    for index, op in enumerate(config.get("operations", [])):
-        table = expect_table(op, f"operations[{index}]")
-        path = resolve_under(kernel_root, str(table.get("path")), f"operations[{index}].path")
-        if table["type"] == "symlink":
-            if path.exists() or path.is_symlink():
-                raise IntegrationError(f"integration already present: {table.get('path')}")
-            if not path.parent.is_dir():
-                raise IntegrationError(f"symlink parent missing: {table.get('path')}")
-            target = resolve_under(
-                kernel_root, str(table.get("target")), f"operations[{index}].target"
-            )
-            if target == path:
-                raise IntegrationError("symlink path and target must differ")
-        else:
-            if not path.is_file():
-                raise IntegrationError(f"operation file missing: {table.get('path')}")
-            lines = path.read_text(encoding="utf-8").splitlines()
-            line = str(table.get("line"))
-            if line in [item.strip() for item in lines]:
-                raise IntegrationError(
-                    f"integration already present in {table.get('path')}: {line}"
-                )
-            position = table.get("position", "end")
-            if position == "before_last":
-                marker = str(table.get("before_last"))
-                if not any(item.strip() == marker for item in lines):
-                    raise IntegrationError(
-                        f"marker {marker!r} not found in {table.get('path')}"
-                    )
 
 
-def apply_operation(kernel_root: Path, operation: dict[str, object]) -> dict[str, object]:
-    op_type = str(operation["type"])
-    rel_path = str(operation["path"])
-    path = resolve_under(kernel_root, rel_path, "operation.path")
-    if op_type == "symlink":
-        rel_target = str(operation["target"])
-        target = resolve_under(kernel_root, rel_target, "operation.target")
-        if path.exists() or path.is_symlink():
-            raise IntegrationError(f"integration already present: {rel_path}")
-        if not target.exists():
-            raise IntegrationError(f"symlink target missing: {rel_target}")
-        relative = os.path.relpath(target, path.parent)
-        path.symlink_to(relative, target_is_directory=target.is_dir())
-        return {
-            "type": "symlink",
-            "path": rel_path,
-            "target": rel_target,
-            "status": "applied",
-        }
-    if op_type == "ensure_line":
-        line = str(operation["line"])
-        if not path.is_file():
-            raise IntegrationError(f"operation file missing: {rel_path}")
-        text = path.read_text(encoding="utf-8")
-        lines = text.splitlines()
-        if line in [item.strip() for item in lines]:
-            raise IntegrationError(
-                f"integration already present in {rel_path}: {line}"
-            )
-        position = operation.get("position", "end")
-        if position == "end":
-            if text and not text.endswith("\n"):
-                text += "\n"
-            text += line + "\n"
-        else:
-            marker = str(operation.get("before_last"))
-            insert_at = None
-            for index in range(len(lines) - 1, -1, -1):
-                if lines[index].strip() == marker:
-                    insert_at = index
-                    break
-            if insert_at is None:
-                raise IntegrationError(f"marker {marker!r} not found in {rel_path}")
-            lines.insert(insert_at, line)
-            text = "\n".join(lines) + "\n"
-        path.write_text(text, encoding="utf-8")
-        return {
-            "type": "ensure_line",
-            "path": rel_path,
-            "line": line,
-            "position": position,
-            "status": "applied",
-        }
-    raise IntegrationError(f"unsupported operation type: {op_type}")
+def snapshot_tree(root: Path) -> tuple[set[str], dict[str, tuple[int, int]]]:
+    dirs: set[str] = set()
+    files: dict[str, tuple[int, int]] = {}
+
+    def onerror(error: OSError) -> None:
+        raise IntegrationError(f"cannot inspect {error.filename}: {error}") from error
+
+    for dirpath, _dirnames, filenames in os.walk(root, onerror=onerror):
+        base = Path(dirpath)
+        rel = base.relative_to(root)
+        if rel.parts:
+            dirs.add(rel.as_posix())
+        for name in filenames:
+            path = base / name
+            stat = path.stat()
+            files[(rel / name).as_posix()] = (stat.st_mtime_ns, stat.st_size)
+    return dirs, files
 
 
-def validate_postconditions(kernel_root: Path, config: dict[str, object]) -> dict[str, object]:
-    validation = expect_table(config.get("validation", {}), "validation")
-    required_ok: dict[str, bool] = {}
-    for rel in validation.get("required_paths", []):
-        path = resolve_under(kernel_root, str(rel), "validation.required_paths")
-        if not path.exists():
-            raise IntegrationError(f"post-integration path missing: {rel}")
-        required_ok[str(rel)] = True
-    files: list[Path] = []
-    for rel in validation.get("kconfig_files", []):
-        path = resolve_under(kernel_root, str(rel), "validation.kconfig_files")
-        if not path.is_file():
-            raise IntegrationError(f"Kconfig file missing: {rel}")
-        files.append(path)
-    symbols = []
-    for symbol in validation.get("kconfig_symbols", []):
-        name = str(symbol)
-        if not SYMBOL_RE.match(name):
-            raise IntegrationError(f"invalid validation symbol: {name}")
-        kconfig_name = name[len("CONFIG_"):]
-        pattern = re.compile(r"^\s*config\s+" + re.escape(kconfig_name) + r"\b", re.M)
-        found = any(
-            pattern.search(path.read_text(encoding="utf-8", errors="replace"))
-            for path in files
-        )
-        if not found:
-            raise IntegrationError(
-                f"upstream Kconfig files do not declare {name}"
-            )
-        symbols.append(name)
+def integration_digest(root: Path) -> dict[str, str]:
+    directory = root / INTEGRATION_DIR
+    if not directory.is_dir():
+        return {}
     return {
-        "required_paths": required_ok,
-        "kconfig_files": [str(item.relative_to(kernel_root)) for item in files],
-        "kconfig_symbols": symbols,
+        path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(directory.glob("*.toml"))
     }
+
+
+def execute_commands(
+    integration: Integration,
+    variant: Variant | None,
+    root: Path,
+    kernel_root: Path,
+    commands: Sequence[str],
+) -> None:
+    label = integration.id + (f"/{variant.id}" if variant else "")
+    env = os.environ.copy()
+    env.update(
+        {
+            "REPO_ROOT": str(root),
+            "KERNEL_ROOT": str(kernel_root),
+            "INTEGRATION_ID": integration.id,
+            "INTEGRATION_NAME": integration.name,
+            "INTEGRATION_VARIANT": variant.id if variant else "",
+        }
+    )
+    total = len(commands)
+    for index, command in enumerate(commands, 1):
+        print(f"[{label}] command {index}/{total}")
+        proc = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", command],
+            cwd=kernel_root,
+            env=env,
+        )
+        if proc.returncode != 0:
+            raise IntegrationError(
+                f"{label}: command {index}/{total} failed with exit code "
+                f"{proc.returncode}"
+            )
 
 
 def write_artifacts(
@@ -743,7 +436,7 @@ def write_artifacts(
     artifact_dir = root / artifact_dir if not artifact_dir.is_absolute() else artifact_dir
     artifact_dir.mkdir(parents=True, exist_ok=True)
     (artifact_dir / "metadata.json").write_text(
-        json.dumps({"schema": 1, "integrations": entries}, indent=2) + "\n",
+        json.dumps({"integrations": entries}, indent=2) + "\n",
         encoding="utf-8",
     )
     lines = ["## Integrations", ""]
@@ -754,140 +447,117 @@ def write_artifacts(
             lines.append(f"- `{entry['id']}` (`{entry['name']}`): disabled")
             continue
         variant = entry.get("variant") or {}
-        source = entry.get("source") or {}
-        commit = source.get("resolved_commit") or "unresolved"
-        variant_text = f"{variant.get('name')} (`{variant.get('id')}`)" if variant else "default"
+        variant_text = (
+            f"{variant.get('name')} (`{variant.get('id')}`)" if variant else "default"
+        )
+        mode = "built-in" if entry.get("built_in") else "loadable modules"
         lines.append(
             f"- `{entry['id']}` (`{entry['name']}`): "
-            f"variant {variant_text}, status `{entry.get('status')}`, "
-            f"commit `{commit}`"
+            f"variant {variant_text}, {mode}, status `{entry.get('status')}`"
         )
     (artifact_dir / "release-notes.md").write_text(
         "\n".join(lines) + "\n", encoding="utf-8"
     )
 
 
-def base_entry(integration: Integration) -> dict[str, object]:
-    return {
-        "id": integration.id,
-        "name": integration.name,
-        "description": integration.description,
-        "selected": False,
-        "variant": None,
-        "available_variants": [
-            {"id": v.id, "name": v.name, "description": v.description}
-            for v in integration.variants
-        ],
-        "source": None,
-        "kernel_config": None,
-        "operations": [],
-        "validation": None,
-        "metadata": copy.deepcopy(integration.base.get("metadata", {})),
-        "status": "disabled",
-    }
-
-
-def selected_entry(
-    integration: Integration,
-    variant: Variant | None,
-    config: dict[str, object],
-) -> dict[str, object]:
-    entry = base_entry(integration)
-    entry.update(
-        {
+def apply_integrations(
+    root: Path, flags: dict[str, object], artifact_dir: Path
+) -> list[dict[str, object]]:
+    root = root.resolve()
+    integrations = discover_integrations(root)
+    selected = resolve_selected(integrations, flags)
+    selected_map = {item.id: (item, variant) for item, variant in selected}
+    definitions_before = integration_digest(root)
+    entries: list[dict[str, object]] = []
+    for integration in integrations:
+        if integration.id not in selected_map:
+            entries.append(
+                {
+                    "id": integration.id,
+                    "name": integration.name,
+                    "selected": False,
+                    "variant": None,
+                    "built_in": integration.built_in,
+                    "status": "disabled",
+                }
+            )
+            continue
+        _integration, variant = selected_map[integration.id]
+        commands, config, built_in, module_paths = selected_properties(
+            integration, variant
+        )
+        kernel_root = resolve_under(root, integration.kernel_root, "kernel_root")
+        if not kernel_root.is_dir():
+            raise IntegrationError(
+                f"{integration.id}: missing kernel_root {integration.kernel_root}"
+            )
+        for rel in integration.required_paths:
+            path = resolve_under(
+                kernel_root, rel, f"{integration.id}.required_paths"
+            )
+            if not path.exists():
+                raise IntegrationError(f"{integration.id}: required path missing: {rel}")
+        entry: dict[str, object] = {
+            "id": integration.id,
+            "name": integration.name,
+            "description": integration.description,
             "selected": True,
             "variant": (
                 {"id": variant.id, "name": variant.name, "description": variant.description}
                 if variant
                 else None
             ),
-            "kernel_config": copy.deepcopy(config.get("kernel_config", {})),
-            "required_paths": copy.deepcopy(config.get("required_paths", [])),
-            "dependencies": copy.deepcopy(config.get("dependencies", [])),
-            "metadata": copy.deepcopy(config.get("metadata", {})),
-            "options": copy.deepcopy(config.get("options", {})),
-            "release": copy.deepcopy(config.get("release", {})),
+            "built_in": built_in,
+            "kernel_root": integration.kernel_root,
+            "config": config,
+            "commands": len(commands),
             "status": "pending",
         }
-    )
-    return entry
-
-
-def integrate(
-    root: Path,
-    flags: dict[str, object],
-    artifact_dir: Path = Path("artifacts/integrations"),
-) -> list[dict[str, object]]:
-    root = root.resolve()
-    integrations = discover_integrations(root)
-    selected = resolve_selected_integrations(integrations, flags)
-    selected_map = {integration.id: (integration, variant) for integration, variant in selected}
-    entries = [base_entry(integration) for integration in integrations]
-    entry_by_id = {str(entry["id"]): entry for entry in entries}
-    for integration, variant in selected:
-        entry = selected_entry(integration, variant, variant.config if variant else integration.base)
-        entry_by_id[integration.id] = entry
-        entries = [entry if item["id"] == integration.id else item for item in entries]
-    entries.sort(key=lambda item: str(item["id"]))
-    if not selected:
-        write_artifacts(root, artifact_dir, entries)
-        print("integrations: none selected")
-        return entries
-    checked_roots: set[str] = set()
-    for integration, variant in selected:
-        config = variant.config if variant else integration.base
-        kernel_rel = str(config["kernel_root"])
-        kernel_root = resolve_under(root, kernel_rel, "kernel_root")
-        if not kernel_root.is_dir():
-            raise IntegrationError(f"{integration.id}: missing kernel root {kernel_rel}")
-        if kernel_rel not in checked_roots:
-            if not git_status_clean(root, kernel_rel):
-                raise IntegrationError(
-                    f"{integration.id}: kernel source is not clean: {kernel_rel}"
-                )
-            checked_roots.add(kernel_rel)
-        validate_preconditions(kernel_root, config)
-    for integration, variant in selected:
-        config = variant.config if variant else integration.base
-        entry = entry_by_id[integration.id]
-        kernel_root = resolve_under(root, str(config["kernel_root"]), "kernel_root")
-        source = expect_table(config.get("source"), f"{integration.id}.source")
+        before_dirs: set[str] | None = None
+        before_files: dict[str, tuple[int, int]] | None = None
+        if not built_in:
+            before_dirs, before_files = snapshot_tree(kernel_root)
         try:
-            ref_type, resolved_ref = resolve_source_reference(source)
-            destination = resolve_under(
-                kernel_root, str(source["destination"]), "source.destination"
-            )
-            resolved_commit = clone_source(destination, source, resolved_ref)
-            operations = []
-            for op in config.get("operations", []):
-                operations.append(apply_operation(kernel_root, expect_table(op, "operation")))
-            validation = validate_postconditions(kernel_root, config)
-            entry["source"] = {
-                "method": str(source["method"]),
-                "url": str(source["url"]),
-                "ref_type": ref_type,
-                "requested_ref": resolved_ref,
-                "resolved_ref": resolved_ref,
-                "resolved_commit": resolved_commit,
-            }
-            entry["operations"] = operations
-            entry["validation"] = validation
-            entry["status"] = "integrated"
-            print(
-                f"{integration.id}: integrated {resolved_ref} ({resolved_commit})"
-            )
+            execute_commands(integration, variant, root, kernel_root, commands)
         except Exception:
             entry["status"] = "failed"
+            entries.append(entry)
             write_artifacts(root, artifact_dir, entries)
             raise
+        if not built_in:
+            after_dirs, after_files = snapshot_tree(kernel_root)
+            new_dirs = sorted(after_dirs - (before_dirs or set()))
+            derived_roots: list[str] = []
+            for directory in new_dirs:
+                if any(directory == root_dir or directory.startswith(root_dir + "/") for root_dir in derived_roots):
+                    continue
+                derived_roots.append(directory)
+            roots = list(module_paths) if module_paths else derived_roots
+            prebuilt = sorted(
+                path
+                for path, meta in after_files.items()
+                if path.endswith(".ko")
+                and (before_files or {}).get(path) != meta
+            )
+            entry["module_paths"] = roots
+            entry["prebuilt_modules"] = prebuilt
+        entry["status"] = "applied"
+        entries.append(entry)
+    if integration_digest(root) != definitions_before:
+        raise IntegrationError(
+            "integration commands modified config/integrations definitions"
+        )
+    entries.sort(key=lambda item: str(item["id"]))
     write_artifacts(root, artifact_dir, entries)
+    if selected:
+        print("integrations applied: " + ", ".join(item.id for item, _ in selected))
+    else:
+        print("integrations: none selected")
     return entries
 
 
 def update_after_verify(
-    root: Path,
-    report: dict[str, object],
-    artifact_dir: Path = Path("artifacts/integrations"),
+    root: Path, report: dict[str, object], artifact_dir: Path = Path("artifacts/integrations")
 ) -> list[str]:
     artifact_dir = root / artifact_dir if not artifact_dir.is_absolute() else artifact_dir
     metadata_path = artifact_dir / "metadata.json"
@@ -918,9 +588,8 @@ def update_after_verify(
         key = (entry.get("id"), variant.get("id"))
         profile = by_key.get(key)
         if profile is None:
-            symbols = (entry.get("kernel_config") or {}).get("symbols", {})
-            if not symbols:
-                entry["final_symbols"] = {}
+            if not entry.get("config"):
+                entry["final_config"] = {}
                 entry["verification"] = {"results": [], "all_applied": True}
                 entry["status"] = "verified"
                 continue
@@ -929,15 +598,11 @@ def update_after_verify(
             failed.append(f"{key[0]}:{key[1]}: missing verification profile")
             continue
         results = profile.get("results", [])
-        final_symbols = {
+        entry["final_config"] = {
             item.get("symbol"): item.get("actual") for item in results
         }
         all_applied = all(item.get("status") == "applied" for item in results)
-        entry["final_symbols"] = final_symbols
-        entry["verification"] = {
-            "results": results,
-            "all_applied": all_applied,
-        }
+        entry["verification"] = {"results": results, "all_applied": all_applied}
         if all_applied:
             entry["status"] = "verified"
         else:
@@ -949,30 +614,222 @@ def update_after_verify(
                     )
     write_artifacts(root, artifact_dir, entries)
     return failed
+def find_staging_archives(root: Path) -> list[Path]:
+    base = root / "src/kernel/bazel-bin/kernel_device_modules-6.6"
+    if not base.is_dir():
+        return []
+    return sorted(base.rglob("modules_staging_dir*.tar.gz"))
 
 
-def resolve_all_sources(root: Path) -> list[dict[str, object]]:
+def load_installed_modules(
+    root: Path,
+) -> tuple[dict[str, tuple[Path, str]], dict[str, set[str]]]:
+    modules: dict[str, tuple[Path, str]] = {}
+    deps: dict[str, set[str]] = {}
+    archives = find_staging_archives(root)
+    for archive in archives:
+        try:
+            with tarfile.open(archive) as tar:
+                names = tar.getnames()
+                order_members = [
+                    name
+                    for name in names
+                    if name.endswith("/modules.order")
+                    and "/lib/modules/" in "/" + name
+                ]
+                if not order_members:
+                    continue
+                order_member = sorted(order_members)[0]
+                prefix = order_member[: -len("/modules.order")]
+                order_file = tar.extractfile(order_member)
+                if order_file is None:
+                    continue
+                order_text = order_file.read().decode("utf-8", errors="replace")
+                dep_member = prefix + "/modules.dep"
+                dep_paths: set[str] = set()
+                if dep_member in names:
+                    dep_file = tar.extractfile(dep_member)
+                    if dep_file is not None:
+                        for line in dep_file.read().decode(
+                            "utf-8", errors="replace"
+                        ).splitlines():
+                            if ":" in line:
+                                dep_paths.add(line.split(":", 1)[0].strip())
+                name_set = set(names)
+                for line in order_text.splitlines():
+                    entry = line.strip()
+                    if not entry.endswith(".ko"):
+                        continue
+                    if entry.startswith("kernel/"):
+                        module_rel = entry[len("kernel/"):]
+                        member = prefix + "/" + entry
+                    else:
+                        module_rel = entry
+                        member = prefix + "/kernel/" + entry
+                    if member not in name_set:
+                        raise IntegrationError(
+                            f"staging archive {archive} lists {entry} but has no {member}"
+                        )
+                    if dep_paths and entry not in dep_paths and member[len(prefix):].lstrip("/") not in dep_paths:
+                        raise IntegrationError(
+                            f"modules.dep in {archive} does not list {entry}"
+                        )
+                    modules.setdefault(module_rel, (archive, member))
+                    deps.setdefault(module_rel, dep_paths)
+        except (OSError, tarfile.TarError) as exc:
+            raise IntegrationError(f"cannot read staging archive {archive}: {exc}") from exc
+    return modules, deps
+
+
+def matches_root(module_rel: str, owner_root: str) -> bool:
+    root = owner_root.rstrip("/")
+    if root.endswith(".ko"):
+        return module_rel == root
+    return module_rel == root or module_rel.startswith(root + "/")
+
+
+def extract_member(archive: Path, member: str, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with tarfile.open(archive) as tar:
+            source = tar.extractfile(member)
+            if source is None:
+                raise IntegrationError(
+                    f"cannot extract {member} from {archive}"
+                )
+            destination.write_bytes(source.read())
+    except (OSError, tarfile.TarError) as exc:
+        raise IntegrationError(f"cannot extract {member}: {exc}") from exc
+    if not destination.is_file() or destination.stat().st_size == 0:
+        raise IntegrationError(f"extracted module is empty: {destination}")
+
+
+def make_module_archive(archive: Path, modules_dir: Path, module_list: list[str]) -> None:
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(archive, "w:gz") as tar:
+        for rel in sorted(module_list):
+            path = modules_dir / rel
+            if not path.is_file() or path.stat().st_size == 0:
+                raise IntegrationError(f"module missing before archive: {path}")
+            info = tar.gettarinfo(str(path), arcname=rel)
+            info.mtime = 0
+            info.uid = 0
+            info.gid = 0
+            info.uname = ""
+            info.gname = ""
+            with path.open("rb") as fh:
+                tar.addfile(info, fh)
+    with tarfile.open(archive) as tar:
+        names = sorted(tar.getnames())
+    expected = sorted(module_list)
+    if names != expected or not names:
+        raise IntegrationError(
+            f"archive verification failed for {archive}: {names} != {expected}"
+        )
+
+
+def package_modules(
+    root: Path,
+    modules_dir: Path,
+    artifact_dir: Path,
+    flat_dir: Path | None = None,
+    flat_prefix: str = "",
+) -> None:
     root = root.resolve()
-    result = []
-    for integration in discover_integrations(root):
-        variants = integration.variants or (None,)
-        for variant in variants:
-            config = variant.config if variant else integration.base
-            source = expect_table(config.get("source"), f"{integration.id}.source")
-            ref_type, resolved = resolve_source_reference(source)
-            result.append(
-                {
-                    "id": integration.id,
-                    "name": integration.name,
-                    "variant": variant.id if variant else None,
-                    "url": source["url"],
-                    "requested": {
-                        "ref_type": ref_type,
-                        "ref": resolved,
-                    },
-                }
+    modules_dir = root / modules_dir if not modules_dir.is_absolute() else modules_dir
+    artifact_dir = root / artifact_dir if not artifact_dir.is_absolute() else artifact_dir
+    metadata_path = artifact_dir / "metadata.json"
+    if not metadata_path.is_file():
+        print("integration modules: no integration metadata")
+        return
+    try:
+        data = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise IntegrationError(f"invalid integration metadata: {exc}") from exc
+    entries = data.get("integrations", [])
+    if not isinstance(entries, list):
+        raise IntegrationError("invalid integration metadata entry list")
+    selected_modules = [
+        entry
+        for entry in entries
+        if isinstance(entry, dict)
+        and entry.get("selected")
+        and entry.get("built_in") is False
+    ]
+    if not selected_modules:
+        print("integration modules: no selected loadable-module integrations")
+        return
+    installed, _deps = load_installed_modules(root)
+    owners: dict[str, list[str]] = {}
+    for entry in selected_modules:
+        entry_id = str(entry["id"])
+        for root_path in entry.get("module_paths", []):
+            for module_rel in installed:
+                if matches_root(module_rel, str(root_path)):
+                    owners.setdefault(module_rel, []).append(entry_id)
+    ambiguous = {m: ids for m, ids in owners.items() if len(set(ids)) > 1}
+    if ambiguous:
+        detail = ", ".join(
+            f"{m} owned by {sorted(set(ids))}" for m, ids in sorted(ambiguous.items())
+        )
+        raise IntegrationError(f"ambiguous module ownership: {detail}")
+    modules_dir.mkdir(parents=True, exist_ok=True)
+    flat_dir = (
+        root / flat_dir if flat_dir is not None and not flat_dir.is_absolute() else flat_dir
+    )
+    if flat_dir is not None:
+        flat_dir.mkdir(parents=True, exist_ok=True)
+    for entry in selected_modules:
+        entry_id = str(entry["id"])
+        owned = sorted(
+            module_rel
+            for module_rel in installed
+            if owners.get(module_rel) == [entry_id]
+        )
+        owned_set = set(owned)
+        prebuilt = [str(p) for p in entry.get("prebuilt_modules", [])]
+        for rel in prebuilt:
+            if rel not in owned_set:
+                owned.append(rel)
+                owned_set.add(rel)
+        owned.sort()
+        if not owned:
+            raise IntegrationError(
+                f"{entry_id}: built_in=false but no modules were found"
             )
-    return result
+        entry_kernel_root = root / str(entry.get("kernel_root", ""))
+        for rel in owned:
+            target = modules_dir / rel
+            if rel in installed:
+                if not target.is_file() or target.stat().st_size == 0:
+                    archive, member = installed[rel]
+                    extract_member(archive, member, target)
+            else:
+                source = entry_kernel_root / rel
+                if not source.is_file() or source.stat().st_size == 0:
+                    raise IntegrationError(
+                        f"{entry_id}: prebuilt module missing: {rel}"
+                    )
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+            if not target.is_file() or target.stat().st_size == 0:
+                raise IntegrationError(f"module missing in distribution: {target}")
+            if flat_dir is not None:
+                flat_target = flat_dir / f"{flat_prefix}{Path(rel).name}"
+                if flat_target.exists() and flat_target.read_bytes() != target.read_bytes():
+                    raise IntegrationError(
+                        f"duplicate flat module output: {flat_target}"
+                    )
+                shutil.copy2(target, flat_target)
+        archive = artifact_dir / "modules" / f"{entry_id}.tar.gz"
+        make_module_archive(archive, modules_dir, owned)
+        entry["packaged_modules"] = owned
+        entry["module_archive"] = str(archive.relative_to(root))
+        print(
+            f"{entry_id}: packaged {len(owned)} module(s) to "
+            f"{archive.relative_to(root)}"
+        )
+    write_artifacts(root, artifact_dir, entries)
 
 
 def parse_inputs_json(raw: str | None) -> dict[str, object]:
@@ -989,10 +846,13 @@ def parse_inputs_json(raw: str | None) -> dict[str, object]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("list", "resolve", "integrate"))
+    parser.add_argument("command", choices=("list", "apply", "package-modules"))
     parser.add_argument("--root", default=".")
     parser.add_argument("--inputs-json", default="{}")
     parser.add_argument("--artifact-dir", default="artifacts/integrations")
+    parser.add_argument("--modules-dir", default=None)
+    parser.add_argument("--flat-dir", default=None)
+    parser.add_argument("--flat-prefix", default="")
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
     try:
@@ -1001,13 +861,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                 variants = ", ".join(
                     f"{v.name} ({v.id})" for v in integration.variants
                 ) or "none"
-                print(f"{integration.id}: {integration.name}; variants: {variants}")
+                print(
+                    f"{integration.id}: {integration.name}; "
+                    f"built_in={str(integration.built_in).lower()}; variants: {variants}"
+                )
             return 0
-        if args.command == "resolve":
-            print(json.dumps(resolve_all_sources(root), indent=2))
+        if args.command == "apply":
+            flags = parse_inputs_json(args.inputs_json)
+            apply_integrations(root, flags, Path(args.artifact_dir))
             return 0
-        flags = parse_inputs_json(args.inputs_json)
-        integrate(root, flags, Path(args.artifact_dir))
+        if not args.modules_dir:
+            raise IntegrationError("--modules-dir is required for package-modules")
+        package_modules(
+            root,
+            Path(args.modules_dir),
+            Path(args.artifact_dir),
+            Path(args.flat_dir) if args.flat_dir else None,
+            args.flat_prefix,
+        )
         return 0
     except IntegrationError as exc:
         print(f"error: {exc}", file=sys.stderr)

@@ -1,59 +1,38 @@
-schema = 1
 id = "kernelsu-next"
 name = "KernelSU Next"
 description = "Kernel-based root solution for Android"
+
 enabled_by_default = true
 default_variant = "stable"
+
 kernel_root = "src/kernel-6.6"
 required_paths = ["drivers"]
+built_in = true
 
-[source]
-method = "git"
-url = "https://github.com/KernelSU-Next/KernelSU-Next.git"
-destination = "KernelSU-Next"
+commands = [
+    "curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s dev"
+]
 
-[kernel_config]
-symbols = { CONFIG_KSU = "y" }
-
-[[operations]]
-type = "symlink"
-path = "drivers/kernelsu"
-target = "KernelSU-Next/kernel"
-
-[[operations]]
-type = "ensure_line"
-path = "drivers/Makefile"
-line = "obj-$(CONFIG_KSU) += kernelsu/"
-position = "end"
-
-[[operations]]
-type = "ensure_line"
-path = "drivers/Kconfig"
-line = 'source "drivers/kernelsu/Kconfig"'
-position = "before_last"
-before_last = "endmenu"
-
-[validation]
-required_paths = ["drivers/kernelsu/Kconfig"]
-kconfig_files = ["drivers/kernelsu/Kconfig"]
-kconfig_symbols = ["CONFIG_KSU"]
-
-[metadata]
-upstream_name = "KernelSU Next"
+config = { CONFIG_KSU = "y" }
 
 [[variants]]
 id = "stable"
 name = "Stable"
-description = "Latest stable release tag"
+description = "Latest stable release"
 
-[variants.source]
-ref_type = "latest_tag"
-tag_regex = '^v([0-9]+)\.([0-9]+)\.([0-9]+)$'
+commands = [
+    "curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s stable"
+]
+
+config = { CONFIG_KSU = "y" }
 
 [[variants]]
 id = "dev"
 name = "Dev"
-description = "Latest development branch"
+description = "Latest development version"
 
-[variants.source]
-ref_type = "default_branch"
+commands = [
+    "curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s dev"
+]
+
+config = { CONFIG_KSU = "y" }

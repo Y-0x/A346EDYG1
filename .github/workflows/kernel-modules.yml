@@ -71,7 +71,7 @@ jobs:
           . kernel_device_modules-6.6/kernel/kleaf/_setup_env.sh
           tools/bazel --output_user_root="$OUT_DIR" \
             --output_base="$OUT_DIR/bazel/output_user_root/output_base" \
-            build --config=stamp \
+            build --allow_undeclared_modules --config=stamp \
             --repo_manifest="$ROOT_DIR/$DEVICE_MODULES_DIR/fake_manifest.xml" \
             --experimental_writable_outputs --noenable_bzlmod \
             --//build/bazel_mgk_rules:kernel_version=6.6 \
@@ -86,25 +86,30 @@ jobs:
           name: kernel-config
           path: artifacts/config/report.json
 
-      - name: Upload integration metadata
-        uses: actions/upload-artifact@v7
-        with:
-          name: integrations
-          path: artifacts/integrations/metadata.json
-
       - name: Package
         run: |
           set -euo pipefail
           dir=src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user
           artifacts="$PWD/artifacts"
-          mkdir -p "$artifacts/modules"
+          mkdir -p "$artifacts/modules" "$artifacts/kernel-modules"
           (
             cd "$dir"
-            find . -name '*.ko' -print0 | tar --null -czf "$artifacts/dist.tar.gz" -T -
+            find . -name '*.ko' -print0 | tar --null -cf - -T - | tar -xf - -C "$artifacts/kernel-modules"
             while IFS= read -r -d '' f; do
               cp "$f" "$artifacts/modules/kernel-$(basename "$f")"
             done < <(find . -name '*.ko' -print0)
           )
+          python3 .github/scripts/integration_framework.py package-modules \
+            --root "$PWD" --modules-dir "$artifacts/kernel-modules" \
+            --artifact-dir "$artifacts/integrations" \
+            --flat-dir "$artifacts/modules" --flat-prefix kernel-
+          tar -czf "$artifacts/dist.tar.gz" -C "$artifacts/kernel-modules" .
+
+      - name: Upload integration metadata
+        uses: actions/upload-artifact@v7
+        with:
+          name: integrations
+          path: artifacts/integrations/metadata.json
 
       - name: Upload dist
         uses: actions/upload-artifact@v7
@@ -118,6 +123,13 @@ jobs:
         with:
           name: kernel-module-dist
           path: artifacts/patch/kernel-module-dist/*.tar.gz
+
+      - name: Upload integration modules
+        if: hashFiles('artifacts/integrations/modules/*.tar.gz') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: integration-modules
+          path: artifacts/integrations/modules/*.tar.gz
 
       - name: Patch release metadata
         if: inputs.release_tag != ''
@@ -157,4 +169,7 @@ jobs:
             artifacts/patch/release.json artifacts/config/report.json artifacts/integrations/metadata.json --clobber
           if compgen -G "artifacts/patch/release-assets/*.tar.gz" >/dev/null; then
             gh release upload "$tag" artifacts/patch/release-assets/*.tar.gz --clobber
+          fi
+          if compgen -G "artifacts/integrations/modules/*.tar.gz" >/dev/null; then
+            gh release upload "$tag" artifacts/integrations/modules/*.tar.gz --clobber
           fi

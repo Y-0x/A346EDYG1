@@ -130,7 +130,7 @@ def prepare(root: Path, artifact_dir: Path, input_flags: str | None = None) -> N
     ifw.validate_unique_input_ids(
         [input_id_for(profile) for profile in profiles], integrations
     )
-    selected_integrations = ifw.resolve_selected_integrations(integrations, flags)
+    selected_integrations = ifw.resolve_selected(integrations, flags)
     kernel_configs = root / KERNEL_CONFIGS
     cleanup_overlays(kernel_configs)
     seen_ids: set[str] = set()
@@ -160,9 +160,7 @@ def prepare(root: Path, artifact_dir: Path, input_flags: str | None = None) -> N
         )
         overlay_names.append(overlay_name)
     for integration, variant in selected_integrations:
-        config = variant.config if variant else integration.base
-        kernel_config = config.get("kernel_config", {})
-        symbols = kernel_config.get("symbols", {}) if isinstance(kernel_config, dict) else {}
+        symbols = variant.config if variant else integration.config
         if not symbols:
             continue
         overlay_name = ifw.integration_overlay_name(integration.id)

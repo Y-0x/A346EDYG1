@@ -68,11 +68,12 @@ jobs:
           export DEFCONFIG_OVERLAYS="${DEFCONFIG_OVERLAYS:-mt6877_overlay.config mt6877_teegris_5_overlay.config}"
           export PROJECT=mgk_64_k66
           export MODE=user
+          export DEBUG_ARGS="--allow_undeclared_modules"
           bash kernel_device_modules-6.6/build.sh
           . kernel_device_modules-6.6/kernel/kleaf/_setup_env.sh
           tools/bazel --output_user_root="$OUT_DIR" \
             --output_base="$OUT_DIR/bazel/output_user_root/output_base" \
-            build --config=stamp \
+            build --allow_undeclared_modules --config=stamp \
             --repo_manifest="$ROOT_DIR/$DEVICE_MODULES_DIR/fake_manifest.xml" \
             --experimental_writable_outputs --noenable_bzlmod \
             --//build/bazel_mgk_rules:kernel_version=6.6 \
@@ -87,12 +88,6 @@ jobs:
         with:
           name: kernel-config
           path: artifacts/config/report.json
-
-      - name: Upload integration metadata
-        uses: actions/upload-artifact@v7
-        with:
-          name: integrations
-          path: artifacts/integrations/metadata.json
 
       - name: Package
         env:
@@ -134,6 +129,10 @@ jobs:
               cp "$f" "$stage/vendor-modules/$name"
             fi
           done
+
+          python3 .github/scripts/integration_framework.py package-modules \
+            --root "$work" --modules-dir "$work/artifacts/dist/kernel-modules" \
+            --artifact-dir artifacts/integrations
 
           tar -czf artifacts/assets/kernel-image.tar.gz -C "$stage/kernel" Image
           tar -czf artifacts/assets/vmlinux.tar.gz -C "$stage/kernel" vmlinux
@@ -190,6 +189,19 @@ jobs:
           - Total modules: $total
           EOF
 
+      - name: Upload integration metadata
+        uses: actions/upload-artifact@v7
+        with:
+          name: integrations
+          path: artifacts/integrations/metadata.json
+
+      - name: Upload integration modules
+        if: hashFiles('artifacts/integrations/modules/*.tar.gz') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: integration-modules
+          path: artifacts/integrations/modules/*.tar.gz
+
       - name: Upload module distributions
         if: hashFiles('artifacts/patch/kernel-module-dist/*.tar.gz') != ''
         uses: actions/upload-artifact@v7
@@ -231,4 +243,7 @@ jobs:
             artifacts/patch/release.json artifacts/config/report.json artifacts/integrations/metadata.json --clobber
           if compgen -G "artifacts/patch/release-assets/*.tar.gz" >/dev/null; then
             gh release upload "$tag" artifacts/patch/release-assets/*.tar.gz --clobber
+          fi
+          if compgen -G "artifacts/integrations/modules/*.tar.gz" >/dev/null; then
+            gh release upload "$tag" artifacts/integrations/modules/*.tar.gz --clobber
           fi

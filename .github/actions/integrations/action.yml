@@ -17,5 +17,5 @@ runs:
       run: |
         set -euo pipefail
         root="${GITHUB_WORKSPACE:-$PWD}"
-        python3 "$root/.github/scripts/integration_framework.py" integrate \
+        python3 "$root/.github/scripts/integration_framework.py" apply \
           --root "$root" --inputs-json "$CONFIG_INPUTS"
