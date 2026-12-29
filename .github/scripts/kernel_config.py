@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare and verify custom kernel configuration."""
+"""Discover, prepare and verify custom kernel configuration profiles."""
 from __future__ import annotations
 
 import argparse
@@ -11,15 +11,36 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
-SOURCE = Path("config/kernel.config")
-OVERLAY = Path("src/kernel/kernel_device_modules-6.6/kernel/configs/custom.config")
-OVERLAY_NAME = "custom.config"
+CONFIG_DIR = Path("config")
+KERNEL_CONFIGS = Path("src/kernel/kernel_device_modules-6.6/kernel/configs")
 SYM_VALUE = re.compile(r"^(CONFIG_[A-Za-z0-9_]+)=(.+)$")
 SYM_UNSET = re.compile(r"^# (CONFIG_[A-Za-z0-9_]+) is not set$")
+SAFE_NAME = re.compile(r"[^A-Za-z0-9]+")
 
 
 class ConfigError(Exception):
     pass
+
+
+def discover_profiles(root: Path) -> list[Path]:
+    config_dir = root / CONFIG_DIR
+    if not config_dir.is_dir():
+        return []
+    return sorted(config_dir.glob("*.config"))
+
+
+def slug_for(path: Path) -> str:
+    stem = path.stem.lower()
+    slug = SAFE_NAME.sub("_", stem).strip("_")
+    return slug or "profile"
+
+
+def input_id_for(path: Path) -> str:
+    return f"config_{slug_for(path)}"
+
+
+def overlay_name_for(path: Path) -> str:
+    return f"custom-{slug_for(path)}.config"
 
 
 def parse_config(path: Path) -> dict[str, str]:
@@ -53,48 +74,83 @@ def parse_config(path: Path) -> dict[str, str]:
     return values
 
 
-def prepare(root: Path, artifact_dir: Path) -> None:
-    source = root / SOURCE
-    generated = root / OVERLAY
+def parse_input_flags(raw: str | None) -> dict[str, object]:
+    if not raw or not raw.strip():
+        return {}
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ConfigError(f"invalid input flags JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError("input flags must be a JSON object")
+    return data
+
+
+def enabled_by_flags(path: Path, flags: dict[str, object]) -> bool:
+    value = flags.get(input_id_for(path), True)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() not in {"false", "0", "no", "off"}
+    return True
+
+
+def cleanup_overlays(kernel_configs: Path) -> None:
+    if not kernel_configs.is_dir():
+        return
+    for path in kernel_configs.glob("custom-*.config"):
+        path.unlink(missing_ok=True)
+    for path in kernel_configs.glob("custom.config"):
+        path.unlink(missing_ok=True)
+
+
+def prepare(root: Path, artifact_dir: Path, input_flags: str | None = None) -> None:
     artifact_dir = root / artifact_dir if not artifact_dir.is_absolute() else artifact_dir
     artifact_dir.mkdir(parents=True, exist_ok=True)
     overlay_file = artifact_dir / "overlay.txt"
     request_path = artifact_dir / "request.json"
-    if not source.is_file():
-        generated.unlink(missing_ok=True)
-        overlay_file.write_text("", encoding="utf-8")
-        request_path.write_text(
-            json.dumps(
-                {"present": False, "source": str(SOURCE), "sha256": None, "requested": {}},
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-        print("custom kernel config: not present")
-        return
-    requested = parse_config(source)
-    generated.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, generated)
-    digest = hashlib.sha256(source.read_bytes()).hexdigest()
-    overlay_file.write_text(OVERLAY_NAME + "\n", encoding="utf-8")
-    request_path.write_text(
-        json.dumps(
+    flags = parse_input_flags(input_flags)
+    profiles = discover_profiles(root)
+    kernel_configs = root / KERNEL_CONFIGS
+    cleanup_overlays(kernel_configs)
+    seen_ids: set[str] = set()
+    selected: list[dict[str, object]] = []
+    overlay_names: list[str] = []
+    for profile in profiles:
+        identifier = input_id_for(profile)
+        if identifier in seen_ids:
+            raise ConfigError(f"duplicate config input id {identifier}")
+        seen_ids.add(identifier)
+        requested = parse_config(profile)
+        if not enabled_by_flags(profile, flags):
+            continue
+        overlay_name = overlay_name_for(profile)
+        target = kernel_configs / overlay_name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(profile, target)
+        digest = hashlib.sha256(profile.read_bytes()).hexdigest()
+        selected.append(
             {
-                "present": True,
-                "source": str(SOURCE),
+                "name": profile.name,
+                "source": str(profile.relative_to(root)),
                 "sha256": digest,
                 "requested": requested,
-            },
-            indent=2,
+                "overlay": overlay_name,
+            }
         )
-        + "\n",
+        overlay_names.append(overlay_name)
+    overlay_file.write_text(" ".join(overlay_names), encoding="utf-8")
+    request_path.write_text(
+        json.dumps({"profiles": selected}, indent=2) + "\n",
         encoding="utf-8",
     )
-    print(
-        f"custom kernel config: {len(requested)} symbols, "
-        f"overlay={OVERLAY_NAME}, sha256={digest}"
-    )
+    if selected:
+        print(
+            "custom kernel config: "
+            + ", ".join(str(item["name"]) for item in selected)
+        )
+    else:
+        print("custom kernel config: no enabled profiles")
 
 
 def parse_resolved(path: Path) -> dict[str, str]:
@@ -142,50 +198,7 @@ def status_for(requested: str, actual: str | None) -> tuple[str, str]:
     )
 
 
-def compose_overlays(root: Path, artifact_dir: Path, base: str) -> str:
-    artifact_dir = root / artifact_dir if not artifact_dir.is_absolute() else artifact_dir
-    overlay_file = artifact_dir / "overlay.txt"
-    extra = overlay_file.read_text(encoding="utf-8").strip() if overlay_file.is_file() else ""
-    parts = [part for part in base.split() if part]
-    if extra:
-        parts.append(extra)
-    return " ".join(parts)
-
-
-def write_markdown(report: dict[str, object], path: Path) -> None:
-    lines = ["# Custom kernel configuration report", ""]
-    if not report.get("custom_config"):
-        lines += ["No `config/kernel.config` file was present.", ""]
-        path.write_text("\n".join(lines), encoding="utf-8")
-        return
-    summary = report["summary"]
-    lines += [
-        f"- Source: `{report['source']}`",
-        f"- SHA-256: `{report['sha256']}`",
-        f"- Resolved config: `{report.get('resolved_config', 'not found')}`",
-        f"- Applied: {summary['applied']}",
-        f"- Changed: {summary['changed']}",
-        f"- Unknown: {summary['unknown']}",
-        "",
-        "| Symbol | Requested | Actual | Status |",
-        "| --- | --- | --- | --- |",
-    ]
-    for item in report["results"]:
-        lines.append(
-            f"| {item['symbol']} | {item['requested']} | "
-            f"{item['actual'] if item['actual'] is not None else 'absent'} | "
-            f"{item['status']} |"
-        )
-    lines.append("")
-    for item in report["results"]:
-        if item["note"]:
-            lines.append(f"- `{item['symbol']}`: {item['note']}")
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
-def verify(
-    root: Path, artifact_dir: Path, config_path: Path | None = None
-) -> int:
+def verify(root: Path, artifact_dir: Path, config_path: Path | None = None) -> int:
     artifact_dir = root / artifact_dir if not artifact_dir.is_absolute() else artifact_dir
     request_path = artifact_dir / "request.json"
     if not request_path.is_file():
@@ -194,100 +207,147 @@ def verify(
         request = json.loads(request_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ConfigError(f"invalid preparation metadata: {exc}") from exc
+    profiles = request.get("profiles", [])
+    if not isinstance(profiles, list):
+        raise ConfigError("invalid profile list in preparation metadata")
     report_path = artifact_dir / "report.json"
     markdown_path = artifact_dir / "report.md"
     notes_path = artifact_dir / "release-notes.md"
-    if not request.get("present"):
-        report = {
-            "custom_config": False,
-            "source": str(SOURCE),
-            "sha256": None,
-            "resolved_config": None,
-            "results": [],
-            "summary": {"applied": 0, "changed": 0, "unknown": 0},
-        }
-        report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        write_markdown(report, markdown_path)
-        notes_path.write_text(
-            "## Custom kernel configuration\n\nNo `config/kernel.config` file was present.\n",
-            encoding="utf-8",
+    report_profiles: list[dict[str, object]] = []
+    notes = ["## Custom kernel configuration", ""]
+    total = {"applied": 0, "changed": 0, "unknown": 0}
+    failed_all: list[str] = []
+    if profiles:
+        resolved = config_path or find_config(root)
+        if resolved is None or not resolved.is_file():
+            raise ConfigError("no resolved kernel .config found; run the build first")
+        actual = parse_resolved(resolved)
+        resolved_rel = (
+            str(resolved.relative_to(root))
+            if resolved.is_relative_to(root)
+            else str(resolved)
         )
-        print("custom kernel config: not present; skipped verification")
-        return 0
-    resolved = config_path
-    if resolved is None:
-        resolved = find_config(root)
-    if resolved is None or not resolved.is_file():
-        raise ConfigError("no resolved kernel .config found; run the build first")
-    actual = parse_resolved(resolved)
-    requested = request.get("requested", {})
-    if not isinstance(requested, dict):
-        raise ConfigError("invalid requested symbol map")
-    results = []
-    enabled = []
-    disabled = []
-    failed = []
-    for symbol, wanted in requested.items():
-        actual_value = actual.get(symbol)
-        status, note = status_for(str(wanted), actual_value)
-        item = {
-            "symbol": symbol,
-            "requested": str(wanted),
-            "actual": actual_value,
-            "status": status,
-            "note": note,
-        }
-        results.append(item)
-        if status == "applied":
-            if actual_value == "n":
-                disabled.append(symbol)
-            else:
-                enabled.append(symbol)
-        else:
-            failed.append(symbol)
-    summary = {
-        "applied": len(enabled) + len(disabled),
-        "changed": sum(1 for item in results if item["status"] == "changed"),
-        "unknown": sum(1 for item in results if item["status"] == "unknown"),
-    }
-    resolved_rel = (
-        str(resolved.relative_to(root))
-        if resolved.is_relative_to(root)
-        else str(resolved)
-    )
+        for profile in profiles:
+            requested = profile.get("requested", {})
+            if not isinstance(requested, dict):
+                raise ConfigError("invalid requested symbol map")
+            results = []
+            enabled: list[str] = []
+            disabled: list[str] = []
+            failed: list[str] = []
+            for symbol, wanted in requested.items():
+                actual_value = actual.get(symbol)
+                status, note = status_for(str(wanted), actual_value)
+                results.append(
+                    {
+                        "symbol": symbol,
+                        "requested": str(wanted),
+                        "actual": actual_value,
+                        "status": status,
+                        "note": note,
+                    }
+                )
+                if status == "applied":
+                    if actual_value == "n":
+                        disabled.append(symbol)
+                    else:
+                        enabled.append(symbol)
+                else:
+                    failed.append(symbol)
+                    failed_all.append(f"{profile.get('name')}:{symbol}")
+            report_profiles.append(
+                {
+                    "name": profile.get("name"),
+                    "source": profile.get("source"),
+                    "sha256": profile.get("sha256"),
+                    "overlay": profile.get("overlay"),
+                    "requested": requested,
+                    "results": results,
+                    "enabled": enabled,
+                    "disabled": disabled,
+                    "failed": failed,
+                }
+            )
+            total["applied"] += len(enabled) + len(disabled)
+            total["changed"] += sum(
+                1 for item in results if item["status"] == "changed"
+            )
+            total["unknown"] += sum(
+                1 for item in results if item["status"] == "unknown"
+            )
+            notes.append(
+                f"- `{profile.get('name')}`: `{profile.get('sha256')}`"
+            )
+        notes += [
+            "",
+            f"- Resolved config: `{resolved_rel}`",
+            f"- Profiles: {len(profiles)}",
+            f"- Applied: {total['applied']}",
+            f"- Changed: {total['changed']}",
+            f"- Unknown: {total['unknown']}",
+            "",
+        ]
+    else:
+        resolved_rel = None
+        notes += ["- No enabled configuration profiles.", ""]
+    if failed_all:
+        notes += ["Failed symbols: " + ", ".join(f"`{item}`" for item in failed_all), ""]
     report = {
-        "custom_config": True,
-        "source": str(SOURCE),
-        "sha256": request.get("sha256"),
+        "custom_config": bool(profiles),
+        "profiles": report_profiles,
         "resolved_config": resolved_rel,
-        "requested": requested,
-        "results": results,
-        "enabled": enabled,
-        "disabled": disabled,
-        "failed": failed,
-        "summary": summary,
+        "summary": total,
     }
     report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    write_markdown(report, markdown_path)
-    notes = [
-        "## Custom kernel configuration",
-        "",
-        f"- Source: `{SOURCE}`",
-        f"- SHA-256: `{request.get('sha256')}`",
-        f"- Requested: {len(results)}",
-        f"- Applied: {summary['applied']}",
-        f"- Changed: {summary['changed']}",
-        f"- Unknown: {summary['unknown']}",
-        "",
-    ]
-    if failed:
-        notes += ["Failed symbols: " + ", ".join(f"`{s}`" for s in failed), ""]
-    notes_path.write_text("\n".join(notes), encoding="utf-8")
+    lines = ["# Custom kernel configuration report", ""]
+    if not profiles:
+        lines += ["No enabled configuration profiles.", ""]
+    else:
+        lines += [
+            f"- Resolved config: `{resolved_rel}`",
+            f"- Applied: {total['applied']}",
+            f"- Changed: {total['changed']}",
+            f"- Unknown: {total['unknown']}",
+            "",
+        ]
+        for profile in report_profiles:
+            lines += [
+                f"## {profile['name']}",
+                "",
+                f"- SHA-256: `{profile['sha256']}`",
+                f"- Overlay: `{profile['overlay']}`",
+                "",
+                "| Symbol | Requested | Actual | Status |",
+                "| --- | --- | --- | --- |",
+            ]
+            for item in profile["results"]:
+                lines.append(
+                    f"| {item['symbol']} | {item['requested']} | "
+                    f"{item['actual'] if item['actual'] is not None else 'absent'} | "
+                    f"{item['status']} |"
+                )
+            lines.append("")
+        if failed_all:
+            lines.append("Failed symbols: " + ", ".join(f"`{x}`" for x in failed_all))
+            lines.append("")
+    markdown_path.write_text("\n".join(lines), encoding="utf-8")
+    notes_path.write_text("\n".join(notes) + "\n", encoding="utf-8")
     print(
-        f"custom kernel config: {summary['applied']} applied, "
-        f"{summary['changed']} changed, {summary['unknown']} unknown"
+        f"custom kernel config: {total['applied']} applied, "
+        f"{total['changed']} changed, {total['unknown']} unknown "
+        f"across {len(profiles)} profile(s)"
     )
     return 0
+
+
+def compose_overlays(root: Path, artifact_dir: Path, base: str) -> str:
+    artifact_dir = root / artifact_dir if not artifact_dir.is_absolute() else artifact_dir
+    overlay_file = artifact_dir / "overlay.txt"
+    extra = overlay_file.read_text(encoding="utf-8").strip() if overlay_file.is_file() else ""
+    parts = [part for part in base.split() if part]
+    if extra:
+        parts.extend(extra.split())
+    return " ".join(parts)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -297,12 +357,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--artifact-dir", default="artifacts/config")
     parser.add_argument("--config", default=None)
     parser.add_argument("--base", default="")
+    parser.add_argument("--input-flags", default="")
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
     artifact_dir = Path(args.artifact_dir)
     try:
         if args.command == "prepare":
-            prepare(root, artifact_dir)
+            prepare(root, artifact_dir, args.input_flags)
         elif args.command == "overlays":
             print(compose_overlays(root, artifact_dir, args.base))
         else:

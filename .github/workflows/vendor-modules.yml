@@ -3,6 +3,13 @@ name: Vendor modules
 on:
   workflow_dispatch:
     inputs:
+      # BEGIN generated config profile inputs
+      config_kernel:
+        description: "Enable Kernel configuration (kernel.config)"
+        required: false
+        type: boolean
+        default: true
+      # END generated config profile inputs
       release_tag:
         description: Release tag
         required: false
@@ -27,6 +34,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/kleaf-setup
+        with:
+          config_inputs: ${{ toJSON(inputs) }}
 
       - name: Patches
         uses: ./.github/actions/patch-manage

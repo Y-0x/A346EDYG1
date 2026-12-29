@@ -1,6 +1,12 @@
 name: Kleaf setup
 description: Prepare the Kleaf build environment
 
+inputs:
+  config_inputs:
+    description: Workflow dispatch inputs as JSON
+    required: false
+    default: '{}'
+
 runs:
   using: composite
   steps:
@@ -138,10 +144,13 @@ runs:
 
     - name: Custom kernel config
       shell: bash
+      env:
+        CONFIG_INPUTS: ${{ inputs.config_inputs }}
       run: |
         set -euo pipefail
         root="${GITHUB_WORKSPACE:-$PWD}"
-        python3 "$root/.github/scripts/kernel_config.py" prepare --root "$root"
+        python3 "$root/.github/scripts/kernel_config.py" prepare \
+          --root "$root" --input-flags "$CONFIG_INPUTS"
 
     - name: Configure
       shell: bash
