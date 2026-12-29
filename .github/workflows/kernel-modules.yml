@@ -41,7 +41,7 @@ jobs:
           export DEVICE_MODULES_DIR=kernel_device_modules-6.6
           export BUILD_CONFIG=../out/target/product/a34x/obj/KERNEL_OBJ/build.config
           export OUT_DIR=../out/target/product/a34x/obj/KLEAF_OBJ
-          export DEFCONFIG_OVERLAYS="mt6877_overlay.config mt6877_teegris_5_overlay.config"
+          export DEFCONFIG_OVERLAYS="${DEFCONFIG_OVERLAYS:-mt6877_overlay.config mt6877_teegris_5_overlay.config}"
           export PROJECT=mgk_64_k66
           export MODE=user
           . kernel_device_modules-6.6/kernel/kleaf/_setup_env.sh
@@ -52,6 +52,15 @@ jobs:
             --experimental_writable_outputs --noenable_bzlmod \
             --//build/bazel_mgk_rules:kernel_version=6.6 \
             //kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user
+
+      - name: Verify kernel config
+        uses: ./.github/actions/kernel-config
+
+      - name: Upload kernel config
+        uses: actions/upload-artifact@v7
+        with:
+          name: kernel-config
+          path: artifacts/config/report.json
 
       - name: Package
         run: |
@@ -101,13 +110,17 @@ jobs:
             printf '\n' >> "$notes"
             cat artifacts/patch/release-notes.md >> "$notes"
           fi
+          if [ -f artifacts/config/release-notes.md ]; then
+            printf '\n' >> "$notes"
+            cat artifacts/config/release-notes.md >> "$notes"
+          fi
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release edit "$tag" --notes-file "$notes"
           else
             gh release create "$tag" --title "$tag" --notes-file "$notes"
           fi
           gh release upload "$tag" artifacts/modules/*.ko artifacts/dist.tar.gz \
-            artifacts/patch/release.json --clobber
+            artifacts/patch/release.json artifacts/config/report.json --clobber
           if compgen -G "artifacts/patch/release-assets/*.tar.gz" >/dev/null; then
             gh release upload "$tag" artifacts/patch/release-assets/*.tar.gz --clobber
           fi

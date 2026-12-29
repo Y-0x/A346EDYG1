@@ -40,7 +40,7 @@ def write_conf(root: Path, name: str, **fields: str) -> Path:
     }
     values.update(fields)
     text = "\n".join(f'{key}="{value}"' for key, value in values.items()) + "\n"
-    path = root / "conf" / f"{name}.conf"
+    path = root / "config" / f"{name}.conf"
     path.write_text(text)
     return path
 
@@ -50,7 +50,7 @@ class PatchManagerTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         (self.root / "patch").mkdir()
-        (self.root / "conf").mkdir()
+        (self.root / "config").mkdir()
         git_repo(self.root)
 
     def tearDown(self) -> None:
@@ -94,11 +94,11 @@ class PatchManagerTests(unittest.TestCase):
         with self.assertRaisesRegex(pm.PatchError, "TYPE must be kernel or module"):
             pm.discover_patches(self.root)
         (self.root / "patch" / "0002-bad.patch").unlink()
-        (self.root / "conf" / "0002-bad.conf").unlink()
+        (self.root / "config" / "0002-bad.conf").unlink()
         self.add_patch("0003-release", RELEASE="maybe")
         with self.assertRaisesRegex(pm.PatchError, "RELEASE must be yes or no"):
             pm.discover_patches(self.root)
-        (self.root / "conf" / "0003-release.conf").write_text('NAME="bad\n')
+        (self.root / "config" / "0003-release.conf").write_text('NAME="bad\n')
         with self.assertRaisesRegex(pm.PatchError, "unclosed quote"):
             pm.discover_patches(self.root)
 

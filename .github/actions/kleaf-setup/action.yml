@@ -136,13 +136,24 @@ runs:
         fetch_archive platform/external/libcap-ng src/external/libcap-ng
         fetch_archive platform/external/python/absl-py src/external/python/absl-py
 
+    - name: Custom kernel config
+      shell: bash
+      run: |
+        set -euo pipefail
+        root="${GITHUB_WORKSPACE:-$PWD}"
+        python3 "$root/.github/scripts/kernel_config.py" prepare --root "$root"
+
     - name: Configure
       shell: bash
       working-directory: src/kernel
       run: |
+        overlays=$(python3 "$GITHUB_WORKSPACE/.github/scripts/kernel_config.py" \
+          overlays --root "$GITHUB_WORKSPACE" \
+          --base "mt6877_overlay.config mt6877_teegris_5_overlay.config")
+        echo "DEFCONFIG_OVERLAYS=$overlays" >> "$GITHUB_ENV"
         python3 kernel_device_modules-6.6/scripts/gen_build_config.py \
           --kernel-defconfig mediatek-bazel_defconfig \
-          --kernel-defconfig-overlays "mt6877_overlay.config mt6877_teegris_5_overlay.config" \
+          --kernel-defconfig-overlays "$overlays" \
           --kernel-build-config-overlays "" \
           -m user \
           -o ../out/target/product/a34x/obj/KERNEL_OBJ/build.config

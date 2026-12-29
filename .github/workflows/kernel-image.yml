@@ -33,7 +33,7 @@ jobs:
           export DEVICE_MODULES_DIR=kernel_device_modules-6.6
           export BUILD_CONFIG=../out/target/product/a34x/obj/KERNEL_OBJ/build.config
           export OUT_DIR=../out/target/product/a34x/obj/KLEAF_OBJ
-          export DEFCONFIG_OVERLAYS="mt6877_overlay.config mt6877_teegris_5_overlay.config"
+          export DEFCONFIG_OVERLAYS="${DEFCONFIG_OVERLAYS:-mt6877_overlay.config mt6877_teegris_5_overlay.config}"
           export PROJECT=mgk_64_k66
           export MODE=user
           . kernel_device_modules-6.6/kernel/kleaf/_setup_env.sh
@@ -45,6 +45,15 @@ jobs:
             --//build/bazel_mgk_rules:kernel_version=6.6 \
             //kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user/Image.gz \
             //kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user/Image.lz4
+
+      - name: Verify kernel config
+        uses: ./.github/actions/kernel-config
+
+      - name: Upload kernel config
+        uses: actions/upload-artifact@v7
+        with:
+          name: kernel-config
+          path: artifacts/config/report.json
 
       - name: Package
         run: |

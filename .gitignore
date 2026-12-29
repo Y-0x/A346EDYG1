@@ -17,3 +17,4 @@ backup/
 # Patch stage output
 artifacts/
 .patch-state.json
+src/kernel/kernel_device_modules-6.6/kernel/configs/custom.config

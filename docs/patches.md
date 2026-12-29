@@ -1,7 +1,7 @@
 # Kernel patches
 
 The patch stage discovers patches from `patch/` and their configuration from
-`conf/`. The file names must match: `patch/name.patch` uses `conf/name.conf`.
+`config/`. The file names must match: `patch/name.patch` uses `config/name.conf`. The `config/` directory also holds the optional `kernel.config` file for custom Kconfig symbols.
 Add a patch by adding both files. You do not edit the workflows.
 
 ## Configuration

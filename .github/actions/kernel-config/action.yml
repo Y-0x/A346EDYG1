@@ -1,0 +1,12 @@
+name: Kernel config
+description: Verify the custom kernel configuration against the final .config
+
+runs:
+  using: composite
+  steps:
+    - name: Verify custom kernel config
+      shell: bash
+      run: |
+        set -euo pipefail
+        root="${GITHUB_WORKSPACE:-$PWD}"
+        python3 "$root/.github/scripts/kernel_config.py" verify --root "$root"

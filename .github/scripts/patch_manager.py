@@ -112,7 +112,7 @@ def parse_conf(path: Path) -> dict[str, str]:
 
 def discover_patches(root: Path) -> list[PatchSpec]:
     patch_dir = root / "patch"
-    conf_dir = root / "conf"
+    conf_dir = root / "config"
     if not patch_dir.is_dir():
         return []
     patch_files = sorted(patch_dir.glob("*.patch"))
@@ -126,7 +126,7 @@ def discover_patches(root: Path) -> list[PatchSpec]:
         conf_path = confs.get(patch_path.stem)
         if conf_path is None:
             raise PatchError(
-                f"missing configuration: conf/{patch_path.stem}.conf "
+                f"missing configuration: config/{patch_path.stem}.conf "
                 f"for patch/{patch_path.name}"
             )
         if patch_path.stat().st_size == 0:
@@ -149,7 +149,7 @@ def discover_patches(root: Path) -> list[PatchSpec]:
     if extra:
         raise PatchError(
             "configuration without a matching patch: "
-            + ", ".join(f"conf/{name}.conf" for name in extra)
+            + ", ".join(f"config/{name}.conf" for name in extra)
         )
     return specs
 

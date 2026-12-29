@@ -42,7 +42,7 @@ You’ll need Clang, `ld.lld`, `make`, Python 3.10 or later, and 20 GB of free d
 
 ## Kernel patches
 
-Add a `.patch` file under `patch/` and a matching `.conf` file under `conf/`. The workflows discover them and expose patch selection inputs. Read [`docs/patches.md`](docs/patches.md).
+Add a `.patch` file under `patch/` and a matching `.conf` file under `config/`. The workflows discover them and expose patch selection inputs. Read [`docs/patches.md`](docs/patches.md). Write extra Kconfig symbols in [`config/kernel.config`](docs/kernel-config.md).
 
 ## License terms
 
