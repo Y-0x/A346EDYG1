@@ -9,6 +9,11 @@ on:
         required: false
         type: boolean
         default: true
+      config_namespace:
+        description: "Enable Namespace configuration (namespace.config)"
+        required: false
+        type: boolean
+        default: true
       config_kernelsu:
         description: "Select KernelSU integration variant"
         required: false
