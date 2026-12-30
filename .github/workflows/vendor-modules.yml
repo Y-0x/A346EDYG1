@@ -86,26 +86,13 @@ jobs:
           export PROJECT=mgk_64_k66
           export MODE=user
           . kernel_device_modules-6.6/kernel/kleaf/_setup_env.sh
-          action_env=()
-          build_env="${GITHUB_WORKSPACE:-$(cd "$PWD/../.." && pwd)}/artifacts/integrations/build.env"
-          if [ -s "$build_env" ]; then
-            . "$build_env"
-            while IFS= read -r line; do
-              case "$line" in export\ *) ;; *) continue ;; esac
-              name="${line#export }"
-              name="${name%%=*}"
-              case "$name" in ''|*[!A-Za-z0-9_]*) continue ;; esac
-              action_env+=("--action_env=$name=${!name}")
-            done < "$build_env"
-          fi
-          bazel=(tools/bazel --output_user_root="$OUT_DIR" --output_base="$OUT_DIR/bazel/output_user_root/output_base" "${action_env[@]}")
-          "${bazel[@]}" build --allow_undeclared_modules --config=stamp \
-            "${action_env[@]}" \
+          bazel="tools/bazel --output_user_root=$OUT_DIR --output_base=$OUT_DIR/bazel/output_user_root/output_base"
+          $bazel build --allow_undeclared_modules --config=stamp \
             --repo_manifest="$ROOT_DIR/$DEVICE_MODULES_DIR/fake_manifest.xml" \
             --experimental_writable_outputs --noenable_bzlmod \
             --//build/bazel_mgk_rules:kernel_version=6.6 \
             //kernel_device_modules-6.6:mgk_64_k66_customer_modules_install.user
-          "${bazel[@]}" cquery --config=stamp \
+          $bazel cquery --config=stamp \
             --repo_manifest="$ROOT_DIR/$DEVICE_MODULES_DIR/fake_manifest.xml" \
             --experimental_writable_outputs --noenable_bzlmod \
             --//build/bazel_mgk_rules:kernel_version=6.6 \
