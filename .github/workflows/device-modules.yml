@@ -87,6 +87,12 @@ jobs:
           name: report
           path: artifacts/config/report.json
 
+      - name: Upload config.gz
+        uses: actions/upload-artifact@v7
+        with:
+          name: config.gz
+          path: artifacts/config/config.gz
+
       - name: Upload integration
         uses: actions/upload-artifact@v7
         with:

@@ -98,6 +98,12 @@ jobs:
           name: report
           path: artifacts/config/report.json
 
+      - name: Upload config.gz
+        uses: actions/upload-artifact@v7
+        with:
+          name: config.gz
+          path: artifacts/config/config.gz
+
       - name: Package
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

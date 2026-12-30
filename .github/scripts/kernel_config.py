@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import re
@@ -259,8 +260,8 @@ def verify(root: Path, artifact_dir: Path, config_path: Path | None = None) -> i
     notes = ["## Custom kernel configuration", ""]
     total = {"applied": 0, "changed": 0, "unknown": 0}
     failed_all: list[str] = []
+    resolved = config_path or find_config(root)
     if profiles:
-        resolved = config_path or find_config(root)
         if resolved is None or not resolved.is_file():
             raise ConfigError("no resolved kernel .config found; run the build first")
         actual = parse_resolved(resolved)
@@ -343,6 +344,10 @@ def verify(root: Path, artifact_dir: Path, config_path: Path | None = None) -> i
         "summary": total,
     }
     report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if resolved is not None and resolved.is_file():
+        (artifact_dir / "config.gz").write_bytes(
+            gzip.compress(resolved.read_bytes(), mtime=0)
+        )
     lines = ["# Custom kernel configuration report", ""]
     if not profiles:
         lines += ["No enabled configuration profiles.", ""]
