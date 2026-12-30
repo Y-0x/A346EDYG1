@@ -96,8 +96,20 @@ jobs:
           export DEBUG_ARGS="--allow_undeclared_modules"
           bash kernel_device_modules-6.6/build.sh
           . kernel_device_modules-6.6/kernel/kleaf/_setup_env.sh
+          action_env=()
+          build_env="${GITHUB_WORKSPACE:-$(cd "$PWD/../.." && pwd)}/artifacts/integrations/build.env"
+          if [ -s "$build_env" ]; then
+            while IFS= read -r line; do
+              case "$line" in export\ *) ;; *) continue ;; esac
+              name="${line#export }"
+              name="${name%%=*}"
+              case "$name" in ''|*[!A-Za-z0-9_]*) continue ;; esac
+              action_env+=("--action_env=$name")
+            done < "$build_env"
+          fi
           tools/bazel --output_user_root="$OUT_DIR" \
             --output_base="$OUT_DIR/bazel/output_user_root/output_base" \
+            "${action_env[@]}" \
             build --allow_undeclared_modules --config=stamp \
             --repo_manifest="$ROOT_DIR/$DEVICE_MODULES_DIR/fake_manifest.xml" \
             --experimental_writable_outputs --noenable_bzlmod \
