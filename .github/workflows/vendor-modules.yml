@@ -99,6 +99,7 @@ jobs:
           fi
           bazel=(tools/bazel --output_user_root="$OUT_DIR" --output_base="$OUT_DIR/bazel/output_user_root/output_base" "${action_env[@]}")
           "${bazel[@]}" build --allow_undeclared_modules --config=stamp \
+            "${action_env[@]}" \
             --repo_manifest="$ROOT_DIR/$DEVICE_MODULES_DIR/fake_manifest.xml" \
             --experimental_writable_outputs --noenable_bzlmod \
             --//build/bazel_mgk_rules:kernel_version=6.6 \
