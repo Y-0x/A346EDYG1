@@ -27,6 +27,7 @@ on:
           - "Disabled"
           - "Stable"
           - "Dev"
+          - "Latest"
       # END generated config profile inputs
       patches:
         description: "Patches to apply: all, none, or comma-separated names"
@@ -62,7 +63,7 @@ jobs:
       - name: Build
         working-directory: src/kernel
         run: |
-          set -e
+          set -euo pipefail
           export DEVICE_MODULES_DIR=kernel_device_modules-6.6
           export BUILD_CONFIG=../out/target/product/a34x/obj/KERNEL_OBJ/build.config
           export OUT_DIR=../out/target/product/a34x/obj/KLEAF_OBJ
@@ -76,8 +77,7 @@ jobs:
             --repo_manifest="$ROOT_DIR/$DEVICE_MODULES_DIR/fake_manifest.xml" \
             --experimental_writable_outputs --noenable_bzlmod \
             --//build/bazel_mgk_rules:kernel_version=6.6 \
-            //kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user/Image.gz \
-            //kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user/Image.lz4
+            //kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user/Image
 
       - name: Verify kernel config
         uses: ./.github/actions/kernel-config
@@ -94,10 +94,10 @@ jobs:
           name: config.gz
           path: artifacts/config/config.gz
 
-      - name: Upload integration
+      - name: Upload metadata
         uses: actions/upload-artifact@v7
         with:
-          name: integration
+          name: metadata
           path: artifacts/integrations/metadata.json
 
       - name: Package
@@ -105,20 +105,13 @@ jobs:
           set -euo pipefail
           dir=src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user
           mkdir -p artifacts
-          cp "$dir/Image.gz" "$dir/Image.lz4" artifacts/
+          tar -I 'gzip -9' -cf artifacts/Image.tar.gz -C "$dir" Image
 
-      - name: Upload Image.gz
+      - name: Upload Image
         uses: actions/upload-artifact@v7
         with:
-          name: Image.gz
-          path: artifacts/Image.gz
-
-      - name: Upload Image.lz4
-        uses: actions/upload-artifact@v7
-        with:
-          name: Image.lz4
-          path: artifacts/Image.lz4
-
+          name: Image
+          path: artifacts/Image.tar.gz
 
       - name: Upload module distributions
         if: hashFiles('artifacts/patch/kernel-module-dist/*.tar.gz') != ''

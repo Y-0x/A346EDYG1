@@ -27,6 +27,7 @@ on:
           - "Disabled"
           - "Stable"
           - "Dev"
+          - "Latest"
       # END generated config profile inputs
       patches:
         description: "Patches to apply: all, none, or comma-separated names"
@@ -62,7 +63,7 @@ jobs:
       - name: Build
         working-directory: src/kernel
         run: |
-          set -e
+          set -euo pipefail
           export DEVICE_MODULES_DIR=kernel_device_modules-6.6
           export BUILD_CONFIG=../out/target/product/a34x/obj/KERNEL_OBJ/build.config
           export OUT_DIR=../out/target/product/a34x/obj/KLEAF_OBJ
@@ -93,10 +94,10 @@ jobs:
           name: config.gz
           path: artifacts/config/config.gz
 
-      - name: Upload integration
+      - name: Upload metadata
         uses: actions/upload-artifact@v7
         with:
-          name: integration
+          name: metadata
           path: artifacts/integrations/metadata.json
 
       - name: Package
@@ -104,14 +105,20 @@ jobs:
           set -euo pipefail
           dir=src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_modules.user
           artifacts="$PWD/artifacts"
-          mkdir -p "$artifacts/modules"
+          mkdir -p "$artifacts"
+          flat=$(mktemp -d "$artifacts/flat.XXXXXX")
           (
             cd "$dir"
-            find . -name '*.ko' -print0 | tar --null -czf "$artifacts/dist.tar.gz" -T -
             while IFS= read -r -d '' f; do
-              cp "$f" "$artifacts/modules/device-$(basename "$f")"
+              cp "$f" "$flat/$(basename "$f")"
             done < <(find . -name '*.ko' -print0)
           )
+          (
+            cd "$flat"
+            find . -maxdepth 1 -name '*.ko' -printf '%f\0' | \
+              tar --null -czf "$artifacts/dist.tar.gz" -T -
+          )
+          rm -rf "$flat"
 
       - name: Upload dist
         uses: actions/upload-artifact@v7

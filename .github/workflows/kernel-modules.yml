@@ -27,6 +27,7 @@ on:
           - "Disabled"
           - "Stable"
           - "Dev"
+          - "Latest"
       # END generated config profile inputs
       patches:
         description: "Patches to apply: all, none, or comma-separated names"
@@ -62,7 +63,7 @@ jobs:
       - name: Build
         working-directory: src/kernel
         run: |
-          set -e
+          set -euo pipefail
           export DEVICE_MODULES_DIR=kernel_device_modules-6.6
           export BUILD_CONFIG=../out/target/product/a34x/obj/KERNEL_OBJ/build.config
           export OUT_DIR=../out/target/product/a34x/obj/KLEAF_OBJ
@@ -98,8 +99,7 @@ jobs:
           set -euo pipefail
           dir=src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user
           artifacts="$PWD/artifacts"
-          mkdir -p "$artifacts/modules" "$artifacts/kernel-modules" \
-            "$artifacts/staging-modules"
+          mkdir -p "$artifacts/kernel-modules" "$artifacts/staging-modules"
           (
             cd "$dir"
             find . -name '*.ko' -print0 | tar --null -cf - -T - | \
@@ -107,11 +107,9 @@ jobs:
           )
           python3 .github/scripts/integration_framework.py package-modules \
             --root "$PWD" --modules-dir "$artifacts/staging-modules" \
-            --artifact-dir "$artifacts/integrations" \
-            --flat-dir "$artifacts/modules" --flat-prefix kernel-
+            --artifact-dir "$artifacts/integrations"
           while IFS= read -r -d '' f; do
             cp "$f" "$artifacts/kernel-modules/$(basename "$f")"
-            cp "$f" "$artifacts/modules/kernel-$(basename "$f")"
           done < <(find "$artifacts/staging-modules" -name '*.ko' -print0)
           (
             cd "$artifacts/kernel-modules"
@@ -119,10 +117,10 @@ jobs:
               tar --null -czf "$artifacts/dist.tar.gz" -T -
           )
 
-      - name: Upload integration
+      - name: Upload metadata
         uses: actions/upload-artifact@v7
         with:
-          name: integration
+          name: metadata
           path: artifacts/integrations/metadata.json
 
       - name: Upload dist

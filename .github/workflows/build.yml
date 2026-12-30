@@ -27,6 +27,7 @@ on:
           - "Disabled"
           - "Stable"
           - "Dev"
+          - "Latest"
       # END generated config profile inputs
       tag:
         description: Release tag
@@ -69,7 +70,7 @@ jobs:
       - name: Build
         working-directory: src/kernel
         run: |
-          set -e
+          set -euo pipefail
           export DEVICE_MODULES_DIR=kernel_device_modules-6.6
           export BUILD_CONFIG=../out/target/product/a34x/obj/KERNEL_OBJ/build.config
           export OUT_DIR=../out/target/product/a34x/obj/KLEAF_OBJ
@@ -149,6 +150,15 @@ jobs:
             --root "$work" --modules-dir "$work/artifacts/dist/kernel-modules" \
             --artifact-dir artifacts/integrations
 
+          for name in kernel-modules device-modules; do
+            flat=$(mktemp -d "$stage/flat.XXXXXX")
+            while IFS= read -r -d '' f; do
+              cp "$f" "$flat/$(basename "$f")"
+            done < <(find "$stage/$name" -name '*.ko' -print0)
+            rm -rf "$stage/$name"
+            mv "$flat" "$stage/$name"
+          done
+
           tar -czf artifacts/assets/kernel-image.tar.gz -C "$stage/kernel" Image
           tar -czf artifacts/assets/vmlinux.tar.gz -C "$stage/kernel" vmlinux
           tar -czf artifacts/assets/system-map.tar.gz -C "$stage/kernel" System.map
@@ -156,9 +166,13 @@ jobs:
           tar -czf artifacts/assets/symvers.tar.gz -C artifacts/stage-symvers Module.symvers vmlinux.symvers
           cp "$stage/kernel-headers/kernel-headers.tar.gz" artifacts/assets/kernel-headers.tar.gz
           cp "$stage/kernel-headers/kernel-uapi-headers.tar.gz" artifacts/assets/kernel-uapi-headers.tar.gz
-          tar -czf artifacts/assets/kernel-modules.tar.gz -C "$stage/kernel-modules" .
-          tar -czf artifacts/assets/device-modules.tar.gz -C "$stage/device-modules" .
-          tar -czf artifacts/assets/vendor-modules.tar.gz -C "$stage/vendor-modules" .
+          for name in kernel-modules device-modules vendor-modules; do
+            (
+              cd "$stage/$name"
+              find . -maxdepth 1 -name '*.ko' -printf '%f\0' | \
+                tar --null -czf "$work/artifacts/assets/$name.tar.gz" -T -
+            )
+          done
 
           kc=$(find "$stage/kernel-modules" -name '*.ko' | wc -l | tr -d ' ')
           dc=$(find "$stage/device-modules" -name '*.ko' | wc -l | tr -d ' ')
@@ -183,6 +197,7 @@ jobs:
           ## Downloads
 
           - kernel-image.tar.gz - Image
+          - config.gz - resolved kernel configuration
           - vmlinux.tar.gz - vmlinux
           - system-map.tar.gz - System.map
           - symvers.tar.gz - Module.symvers, vmlinux.symvers
@@ -196,6 +211,7 @@ jobs:
           ## Contents
 
           - Kernel image: Image
+          - Kernel config: config.gz
           - Kernel outputs: System.map, Module.symvers, modules.builtin, modules.builtin.modinfo, vmlinux, vmlinux.symvers
           - Headers: kernel-headers.tar.gz, kernel-uapi-headers.tar.gz
           - Kernel modules: $kc
@@ -204,10 +220,10 @@ jobs:
           - Total modules: $total
           EOF
 
-      - name: Upload integration
+      - name: Upload metadata
         uses: actions/upload-artifact@v7
         with:
-          name: integration
+          name: metadata
           path: artifacts/integrations/metadata.json
 
       - name: Upload integration modules
@@ -255,7 +271,8 @@ jobs:
             gh release create "$tag" --title "$title" --notes-file release-notes.md
           fi
           gh release upload "$tag" artifacts/dist.tar.gz artifacts/assets/*.tar.gz \
-            artifacts/patch/release.json artifacts/config/report.json artifacts/integrations/metadata.json --clobber
+            artifacts/patch/release.json artifacts/config/report.json \
+            artifacts/config/config.gz artifacts/integrations/metadata.json --clobber
           if compgen -G "artifacts/patch/release-assets/*.tar.gz" >/dev/null; then
             gh release upload "$tag" artifacts/patch/release-assets/*.tar.gz --clobber
           fi

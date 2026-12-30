@@ -17,7 +17,7 @@ config = { CONFIG_KSU = "y" }
 [[variants]]
 id = "stable"
 name = "Stable"
-description = "Latest tagged KernelSU release"
+description = "Latest Stable KernelSU release"
 
 commands = [
     "curl -fLSs https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh | bash -"

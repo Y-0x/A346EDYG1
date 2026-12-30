@@ -70,6 +70,7 @@ leave a stale overlay from an earlier run.
 After the build, the verification step reads the final `.config` from the Bazel
 output and writes:
 
+- `artifacts/config/config.gz`
 - `artifacts/config/report.json`
 - `artifacts/config/report.md`
 - `artifacts/config/release-notes.md`
@@ -85,7 +86,8 @@ Each requested symbol gets one status:
 - `unknown`: the symbol is absent from the final `.config` and may not exist in
   this kernel tree.
 
-The verification step fails if no resolved config is available.
+If enabled profiles exist and no resolved config is available, verification
+fails.
 
 ## Local checks
 

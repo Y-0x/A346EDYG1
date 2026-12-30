@@ -35,3 +35,14 @@ commands = [
 ]
 
 config = { CONFIG_KSU = "y" }
+
+[[variants]]
+id = "latest"
+name = "Latest"
+description = "Latest release version"
+
+commands = [
+  "curl -LSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -"
+]
+
+config = { CONFIG_KSU = "y" }
