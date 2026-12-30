@@ -14,6 +14,11 @@ on:
         required: false
         type: boolean
         default: true
+      config_rkp:
+        description: "Enable Rkp configuration (rkp.config)"
+        required: false
+        type: boolean
+        default: true
       config_kernelsu:
         description: "Select KernelSU integration variant"
         required: false
