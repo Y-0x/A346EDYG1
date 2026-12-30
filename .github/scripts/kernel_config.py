@@ -148,7 +148,10 @@ def prepare(root: Path, artifact_dir: Path, input_flags: str | None = None) -> N
         overlay_name = overlay_name_for(profile)
         target = kernel_configs / overlay_name
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(profile, target)
+        data = profile.read_bytes()
+        if data and not data.endswith(b"\n"):
+            data += b"\n"
+        target.write_bytes(data)
         digest = hashlib.sha256(profile.read_bytes()).hexdigest()
         selected.append(
             {
