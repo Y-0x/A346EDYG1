@@ -386,6 +386,7 @@ def execute_commands(
     root: Path,
     kernel_root: Path,
     commands: Sequence[str],
+    env_file: Path,
 ) -> None:
     label = integration.id + (f"/{variant.id}" if variant else "")
     env = os.environ.copy()
@@ -396,6 +397,7 @@ def execute_commands(
             "INTEGRATION_ID": integration.id,
             "INTEGRATION_NAME": integration.name,
             "INTEGRATION_VARIANT": variant.id if variant else "",
+            "INTEGRATION_ENV_FILE": str(env_file),
         }
     )
     total = len(commands)
@@ -450,6 +452,14 @@ def apply_integrations(
     selected = resolve_selected(integrations, flags)
     selected_map = {item.id: (item, variant) for item, variant in selected}
     definitions_before = integration_digest(root)
+    artifact_root = root / artifact_dir if not artifact_dir.is_absolute() else artifact_dir
+    env_dir = artifact_root / "env"
+    shutil.rmtree(env_dir, ignore_errors=True)
+    env_dir.mkdir(parents=True, exist_ok=True)
+    build_env = artifact_root / "build.env"
+    if build_env.exists():
+        build_env.unlink()
+    env_chunks: list[str] = []
     entries: list[dict[str, object]] = []
     for integration in integrations:
         if integration.id not in selected_map:
@@ -493,14 +503,19 @@ def apply_integrations(
             "commands": len(commands),
             "status": "pending",
         }
+        env_file = env_dir / f"{integration.id}.env"
         before_dirs, before_files = snapshot_tree(kernel_root)
         try:
-            execute_commands(integration, variant, root, kernel_root, commands)
+            execute_commands(integration, variant, root, kernel_root, commands, env_file)
         except Exception:
             entry["status"] = "failed"
             entries.append(entry)
             write_artifacts(root, artifact_dir, entries)
             raise
+        if env_file.is_file():
+            text = env_file.read_text(encoding="utf-8")
+            if text:
+                env_chunks.append(text if text.endswith("\n") else text + "\n")
         after_dirs, after_files = snapshot_tree(kernel_root)
         new_dirs = sorted(after_dirs - before_dirs)
         derived_roots: list[str] = []
@@ -523,6 +538,8 @@ def apply_integrations(
             "integration commands modified config/integrations definitions"
         )
     entries.sort(key=lambda item: str(item["id"]))
+    if env_chunks:
+        build_env.write_text("".join(env_chunks), encoding="utf-8")
     write_artifacts(root, artifact_dir, entries)
     if selected:
         print("integrations applied: " + ", ".join(item.id for item, _ in selected))

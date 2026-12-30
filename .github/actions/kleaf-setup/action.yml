@@ -166,3 +166,7 @@ runs:
           --kernel-build-config-overlays "" \
           -m user \
           -o ../out/target/product/a34x/obj/KERNEL_OBJ/build.config
+        build_env="${GITHUB_WORKSPACE:-$(cd "$PWD/../.." && pwd)}/artifacts/integrations/build.env"
+        if [ -s "$build_env" ]; then
+          cat "$build_env" >> ../out/target/product/a34x/obj/KERNEL_OBJ/build.config
+        fi
