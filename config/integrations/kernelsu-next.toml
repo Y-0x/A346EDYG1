@@ -9,7 +9,8 @@ kernel_root = "src/kernel-6.6"
 required_paths = ["drivers"]
 
 commands = [
-    "curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s dev"
+    "curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s dev",
+    "ver=$(git -C KernelSU-Next rev-list --count HEAD); tag=$(git -C KernelSU-Next describe --tags --abbrev=0 2>/dev/null || echo v0.0.1); { printf 'KSU_GIT_VERSION_VALID := 1\\nKSU_GIT_VERSION := %s\\nKSU_GIT_TAG := %s\\n' $ver $tag; cat KernelSU-Next/kernel/Kbuild; } > KernelSU-Next/kernel/Kbuild.tmp && mv KernelSU-Next/kernel/Kbuild.tmp KernelSU-Next/kernel/Kbuild"
 ]
 
 config = { CONFIG_KSU = "y" }
@@ -20,7 +21,8 @@ name = "Stable"
 description = "Latest stable release"
 
 commands = [
-    "curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s stable"
+    "curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s stable",
+    "ver=$(git -C KernelSU-Next rev-list --count HEAD); tag=$(git -C KernelSU-Next describe --tags --abbrev=0 2>/dev/null || echo v0.0.1); { printf 'KSU_GIT_VERSION_VALID := 1\\nKSU_GIT_VERSION := %s\\nKSU_GIT_TAG := %s\\n' $ver $tag; cat KernelSU-Next/kernel/Kbuild; } > KernelSU-Next/kernel/Kbuild.tmp && mv KernelSU-Next/kernel/Kbuild.tmp KernelSU-Next/kernel/Kbuild"
 ]
 
 config = { CONFIG_KSU = "y" }
@@ -31,7 +33,8 @@ name = "Dev"
 description = "Latest development version"
 
 commands = [
-    "curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s dev"
+    "curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s dev",
+    "ver=$(git -C KernelSU-Next rev-list --count HEAD); tag=$(git -C KernelSU-Next describe --tags --abbrev=0 2>/dev/null || echo v0.0.1); { printf 'KSU_GIT_VERSION_VALID := 1\\nKSU_GIT_VERSION := %s\\nKSU_GIT_TAG := %s\\n' $ver $tag; cat KernelSU-Next/kernel/Kbuild; } > KernelSU-Next/kernel/Kbuild.tmp && mv KernelSU-Next/kernel/Kbuild.tmp KernelSU-Next/kernel/Kbuild"
 ]
 
 config = { CONFIG_KSU = "y" }
@@ -42,7 +45,8 @@ name = "Latest"
 description = "Latest release version"
 
 commands = [
-  "curl -LSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -"
+  "curl -LSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -",
+  "ver=$(git -C KernelSU-Next rev-list --count HEAD); tag=$(git -C KernelSU-Next describe --tags --abbrev=0 2>/dev/null || echo v0.0.1); { printf 'KSU_GIT_VERSION_VALID := 1\\nKSU_GIT_VERSION := %s\\nKSU_GIT_TAG := %s\\n' $ver $tag; cat KernelSU-Next/kernel/Kbuild; } > KernelSU-Next/kernel/Kbuild.tmp && mv KernelSU-Next/kernel/Kbuild.tmp KernelSU-Next/kernel/Kbuild"
 ]
 
 config = { CONFIG_KSU = "y" }
