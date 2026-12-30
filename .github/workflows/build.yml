@@ -4,6 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       # BEGIN generated config profile inputs
+      config_container:
+        description: "Enable Container configuration (container.config)"
+        required: false
+        type: boolean
+        default: true
       config_kernel:
         description: "Enable Kernel configuration (kernel.config)"
         required: false
