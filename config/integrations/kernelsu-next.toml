@@ -10,7 +10,7 @@ required_paths = ["drivers"]
 
 commands = [
     "curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s dev",
-    "rm -f drivers/kernelsu && mkdir -p drivers/kernelsu && cp -a KernelSU-Next/kernel/. drivers/kernelsu/ && cp -a KernelSU-Next/.git drivers/kernelsu/.git"
+    "cp -a KernelSU-Next/.git KernelSU-Next/kernel/.git"
 ]
 
 config = { CONFIG_KSU = "y" }
@@ -22,7 +22,7 @@ description = "Latest stable release"
 
 commands = [
     "curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s stable",
-    "rm -f drivers/kernelsu && mkdir -p drivers/kernelsu && cp -a KernelSU-Next/kernel/. drivers/kernelsu/ && cp -a KernelSU-Next/.git drivers/kernelsu/.git"
+    "cp -a KernelSU-Next/.git KernelSU-Next/kernel/.git"
 ]
 
 config = { CONFIG_KSU = "y" }
@@ -34,7 +34,7 @@ description = "Latest development version"
 
 commands = [
     "curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s dev",
-    "rm -f drivers/kernelsu && mkdir -p drivers/kernelsu && cp -a KernelSU-Next/kernel/. drivers/kernelsu/ && cp -a KernelSU-Next/.git drivers/kernelsu/.git"
+    "cp -a KernelSU-Next/.git KernelSU-Next/kernel/.git"
 ]
 
 config = { CONFIG_KSU = "y" }
@@ -46,7 +46,7 @@ description = "Latest release version"
 
 commands = [
   "curl -LSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -",
-  "rm -f drivers/kernelsu && mkdir -p drivers/kernelsu && cp -a KernelSU-Next/kernel/. drivers/kernelsu/ && cp -a KernelSU-Next/.git drivers/kernelsu/.git"
+  "cp -a KernelSU-Next/.git KernelSU-Next/kernel/.git"
 ]
 
 config = { CONFIG_KSU = "y" }
