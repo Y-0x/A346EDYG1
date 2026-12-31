@@ -81,13 +81,9 @@ integration, variant, command index and exit code. `pipefail` makes pipelines
 such as `curl | bash` fail when the download fails.
 
 Commands receive `REPO_ROOT`, `KERNEL_ROOT`, `INTEGRATION_ID`,
-`INTEGRATION_NAME`, `INTEGRATION_VARIANT` and `INTEGRATION_ENV_FILE` in their
-environment. Writing shell exports to `INTEGRATION_ENV_FILE` adds them to
-`artifacts/integrations/build.env`; Kleaf setup appends that file to the
-generated `build.config` and the kernel's `build.config.gki`, so kernel build
-actions receive the variables. Use this for values that Bazel's source sandbox
-omits, such as Git version metadata. The engine does not assume Git is installed and does not clone,
-fetch, checkout or resolve any references itself.
+`INTEGRATION_NAME` and `INTEGRATION_VARIANT` in their environment. The engine
+does not assume Git is installed and does not clone, fetch, checkout or resolve
+any references itself.
 
 CI logs show the integration and command index only, not command arguments, to
 avoid exposing secrets embedded in commands. Commands are trusted build code

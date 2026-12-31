@@ -10,7 +10,7 @@ required_paths = ["drivers"]
 
 commands = [
     "curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s dev",
-    "ver=$(git -C KernelSU-Next rev-list --count HEAD); tag=$(git -C KernelSU-Next describe --tags --abbrev=0 2>/dev/null || echo v0.0.1); printf 'export KSU_GIT_VERSION_VALID=1\\nexport KSU_GIT_VERSION=%s\\nexport KSU_GIT_TAG=%s\\n' $ver $tag > $INTEGRATION_ENV_FILE"
+    "rm -f drivers/kernelsu && mkdir -p drivers/kernelsu && cp -a KernelSU-Next/kernel/. drivers/kernelsu/ && cp -a KernelSU-Next/.git drivers/kernelsu/.git"
 ]
 
 config = { CONFIG_KSU = "y" }
@@ -22,7 +22,7 @@ description = "Latest stable release"
 
 commands = [
     "curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s stable",
-    "ver=$(git -C KernelSU-Next rev-list --count HEAD); tag=$(git -C KernelSU-Next describe --tags --abbrev=0 2>/dev/null || echo v0.0.1); printf 'export KSU_GIT_VERSION_VALID=1\\nexport KSU_GIT_VERSION=%s\\nexport KSU_GIT_TAG=%s\\n' $ver $tag > $INTEGRATION_ENV_FILE"
+    "rm -f drivers/kernelsu && mkdir -p drivers/kernelsu && cp -a KernelSU-Next/kernel/. drivers/kernelsu/ && cp -a KernelSU-Next/.git drivers/kernelsu/.git"
 ]
 
 config = { CONFIG_KSU = "y" }
@@ -34,7 +34,7 @@ description = "Latest development version"
 
 commands = [
     "curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s dev",
-    "ver=$(git -C KernelSU-Next rev-list --count HEAD); tag=$(git -C KernelSU-Next describe --tags --abbrev=0 2>/dev/null || echo v0.0.1); printf 'export KSU_GIT_VERSION_VALID=1\\nexport KSU_GIT_VERSION=%s\\nexport KSU_GIT_TAG=%s\\n' $ver $tag > $INTEGRATION_ENV_FILE"
+    "rm -f drivers/kernelsu && mkdir -p drivers/kernelsu && cp -a KernelSU-Next/kernel/. drivers/kernelsu/ && cp -a KernelSU-Next/.git drivers/kernelsu/.git"
 ]
 
 config = { CONFIG_KSU = "y" }
@@ -46,7 +46,7 @@ description = "Latest release version"
 
 commands = [
   "curl -LSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -",
-  "ver=$(git -C KernelSU-Next rev-list --count HEAD); tag=$(git -C KernelSU-Next describe --tags --abbrev=0 2>/dev/null || echo v0.0.1); printf 'export KSU_GIT_VERSION_VALID=1\\nexport KSU_GIT_VERSION=%s\\nexport KSU_GIT_TAG=%s\\n' $ver $tag > $INTEGRATION_ENV_FILE"
+  "rm -f drivers/kernelsu && mkdir -p drivers/kernelsu && cp -a KernelSU-Next/kernel/. drivers/kernelsu/ && cp -a KernelSU-Next/.git drivers/kernelsu/.git"
 ]
 
 config = { CONFIG_KSU = "y" }
