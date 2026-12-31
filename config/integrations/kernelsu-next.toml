@@ -42,8 +42,7 @@ name = "Latest"
 description = "Latest release version"
 
 commands = [
-  "curl -LSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -",
-  "rm -rf KernelSU-Next/kernel/.git && mkdir -p KernelSU-Next/kernel/.git && tar -C KernelSU-Next/.git --exclude='*.lock' -cf - . | tar -C KernelSU-Next/kernel/.git -xf -"
+  "curl -LSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -"
 ]
 
 config = { CONFIG_KSU = "y" }
