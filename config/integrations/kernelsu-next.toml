@@ -10,7 +10,7 @@ required_paths = ["drivers"]
 
 commands = [
     "curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s dev",
-    "cp -a KernelSU-Next/.git KernelSU-Next/kernel/.git"
+    "rm -rf KernelSU-Next/kernel/.git && mkdir -p KernelSU-Next/kernel/.git && tar -C KernelSU-Next/.git --exclude='*.lock' -cf - . | tar -C KernelSU-Next/kernel/.git -xf -"
 ]
 
 config = { CONFIG_KSU = "y" }
@@ -22,7 +22,7 @@ description = "Latest stable release"
 
 commands = [
     "curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s stable",
-    "cp -a KernelSU-Next/.git KernelSU-Next/kernel/.git"
+    "rm -rf KernelSU-Next/kernel/.git && mkdir -p KernelSU-Next/kernel/.git && tar -C KernelSU-Next/.git --exclude='*.lock' -cf - . | tar -C KernelSU-Next/kernel/.git -xf -"
 ]
 
 config = { CONFIG_KSU = "y" }
@@ -34,7 +34,7 @@ description = "Latest development version"
 
 commands = [
     "curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -s dev",
-    "cp -a KernelSU-Next/.git KernelSU-Next/kernel/.git"
+    "rm -rf KernelSU-Next/kernel/.git && mkdir -p KernelSU-Next/kernel/.git && tar -C KernelSU-Next/.git --exclude='*.lock' -cf - . | tar -C KernelSU-Next/kernel/.git -xf -"
 ]
 
 config = { CONFIG_KSU = "y" }
@@ -46,7 +46,7 @@ description = "Latest release version"
 
 commands = [
   "curl -LSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh | bash -",
-  "cp -a KernelSU-Next/.git KernelSU-Next/kernel/.git"
+  "rm -rf KernelSU-Next/kernel/.git && mkdir -p KernelSU-Next/kernel/.git && tar -C KernelSU-Next/.git --exclude='*.lock' -cf - . | tar -C KernelSU-Next/kernel/.git -xf -"
 ]
 
 config = { CONFIG_KSU = "y" }
